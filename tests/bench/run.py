@@ -371,7 +371,7 @@ class Run:
 
             def action(side=side, compiler=compiler, gen_dir=gen_dir, out=out):
                 sources = f"{side.sources} {gen_dir}/runtime_embed.cpp {gen_dir}/libimage_embed.cpp"
-                command = f"{compiler} {side.flags} -Isrc -I{gen_dir} {sources} -static -o {out}"
+                command = f"{compiler} {side.flags} -I{side.src} -I{gen_dir} {sources} -static -o {out}"
                 return spawn(["sh", "-c", command], side.tree, dict(self.env, FTLC_NOCACHE="1"))
 
             self.record("Self-build in one command", "compile", name, action)
@@ -386,7 +386,8 @@ class Run:
         for name, seed in entry.items():
             side = perf.upstream_side(self.work) if name == "upstream" else perf.candidate_side()
             directory = self.work / f"self-{name}"
-            compiler = side.release(seed, directory)
+            # mcxx's releases are built with a profile, upstream's are not.
+            compiler = side.release(seed, directory, pgo=name == self.candidate)
             sides[name] = (side, compiler, directory / "gen", directory / "out")
             if name == self.candidate:
                 sides[name + AA] = (side, compiler, directory / "gen", directory / "out-aa")

@@ -5,12 +5,14 @@
 """Compile-speed gates against upstream: this tree must not be slower than the upstream release it merged.
 
   perf.py gate --seed FTLC [--work DIR]     build both sides as releases are built, then measure and judge them
-  perf.py build OUT --seed FTLC [--upstream]  build one side: stage1, the runtime memo, stage2 (OUT/mcxx, or OUT/ftlc)
+  perf.py build OUT --seed FTLC [--upstream | --pgo]
+                                            build one side: stage1, the runtime memo, stage2 (OUT/mcxx, or OUT/ftlc).
+                                            --pgo: stage2 uses the profile of its own compiles, as mcxx is released
   perf.py measure REF CAND [--slack N]      measure two release binaries; --slack raises the time limits by N
   perf.py build-time REF CAND --seed FTLC   only S6, for the two directories `build` wrote
 
 FTLC is a compiler that compiles C++ modules. The upstream side is verify.py's BASELINE; both sides are built by the
-same seed. A copy of REF runs beside the two (the A/A control): a workload whose control strays more than 2% is
+same seed, neither with a profile: the gate compares the code. A copy of REF runs beside the two (the A/A control): a workload whose control strays more than 2% is
 measured again and, if it still strays, reported as noisy. Exit status: 0 the gates hold, 1 one fails, 2 noise.
 Run it on a machine that is otherwise as idle as it can be.
 """
@@ -75,7 +77,7 @@ class Side:
         sources = f"{self.sources} {gen}/runtime_embed.cpp {gen}/libimage_embed.cpp"
         sh(f"{seed} {self.flags} {extra} -I{self.src} -I{gen} {sources} -static -o {out}", self.tree)
 
-    def release(self, seed, out: pathlib.Path):
+    def release(self, seed, out: pathlib.Path, pgo: bool = False):
         """release.yml's steps; returns OUT/mcxx (OUT/ftlc for upstream)."""
         shutil.rmtree(out, ignore_errors=True)
         gen = out / "gen"
@@ -93,8 +95,28 @@ class Side:
         sh(f"{out}/mkembed --rtmemo {out}/rtmemo {gen} >/dev/null", self.tree)
         digest = subprocess.run(["sha256sum", str(gen / "rtmemo.inc")], check=True, capture_output=True, text=True)
         binary = out / ("mcxx" if (self.tree / "modules").is_dir() else "ftlc")  # upstream keeps its name
-        self.compile(out / "stage1", gen, f"-DFTLC_RTMEMO_IMAGE={digest.stdout[:64]}", binary)
+        memo = f"-DFTLC_RTMEMO_IMAGE={digest.stdout[:64]}"
+        if pgo:
+            memo += f" -fprofile-use={self.profile(out, gen, memo)}"
+        self.compile(out / "stage1", gen, memo, binary)
         return binary
+
+    def profile(self, out: pathlib.Path, gen, memo) -> pathlib.Path:
+        """The counts of an instrumented compiler compiling the training programs and itself; returns their file."""
+        record = out / "profile"
+        record.mkdir()
+        counts, instrumented = record / "counts", record / "instrumented"
+        self.compile(out / "stage1", gen, f"{memo} -fprofile-generate={counts}", instrumented)
+        # The same counts, hence the same release, on each run: one job, and the same addresses.
+        fixed = ["setarch", os.uname().machine, "-R", str(instrumented)]
+        env = dict(ENV, FTLC_JOBS="1", FTLC_PROFILE=str(counts))
+        for f, o in ((f, o) for f in train(self.tree, self.src) for o in ("-O0", "-O3")):
+            subprocess.run([*fixed, o, str(f), "-o", "/dev/null"], cwd=record, env=env, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for o in ("-O0", "-O3"):
+            sh(f"{' '.join(fixed)} {self.flags} {o} -w -I{self.src} -I{gen} {self.sources} {gen}/runtime_embed.cpp "
+               f"{gen}/libimage_embed.cpp -static -o {record}/self", self.tree, env)
+        return counts
 
 
 def train(tree: pathlib.Path, src: str = "src"):
@@ -248,7 +270,9 @@ def main():
     one = sub.add_parser("build")
     one.add_argument("out")
     one.add_argument("--seed", required=True)
-    one.add_argument("--upstream", action="store_true")
+    kind = one.add_mutually_exclusive_group()
+    kind.add_argument("--upstream", action="store_true")
+    kind.add_argument("--pgo", action="store_true")
     two = sub.add_parser("measure")
     two.add_argument("ref")
     two.add_argument("cand")
@@ -265,7 +289,7 @@ def main():
         scratch = pathlib.Path(tmp)
         if args.command == "build":
             side = upstream_side(scratch) if args.upstream else candidate_side()
-            print(side.release(pathlib.Path(args.seed).resolve(), pathlib.Path(args.out).resolve()))
+            print(side.release(pathlib.Path(args.seed).resolve(), pathlib.Path(args.out).resolve(), args.pgo))
             return 0
         if args.command == "measure":
             tree = baseline_tree(scratch)

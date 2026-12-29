@@ -2,8 +2,8 @@
 # Copyright (c) 2026 mcpp-community
 
 # A release of the pushed commit for x86-64 Linux: LLVM builds a first compiler through mcpp, that compiler builds
-# mcxx as releases are built (with the runtime memo), and the result must build itself to the same bytes. Run by
-# hand. Off the default branch it builds and checks everything and publishes nothing.
+# mcxx as releases are built (with the runtime memo and a profile of its own compiles), and the result must build
+# itself to the same bytes. Run by hand. Off the default branch it builds and checks everything and publishes nothing.
 name: release
 on:
   workflow_dispatch:
@@ -33,9 +33,11 @@ jobs:
           install -D "$(find target -type f -path '*/bin/mcxx' -not -path 'target/.build/*')" build/seed/mcxx
       - name: The release build, and again by itself to the same bytes
         run: |
-          python3 tools/perf.py build build/release --seed build/seed/mcxx
-          python3 tools/perf.py build build/again --seed build/release/mcxx
-          cmp build/release/mcxx build/again/mcxx
+          python3 tools/perf.py build build/release --seed build/seed/mcxx --pgo
+          mv build/release build/first
+          # In the same place: the profile depends on the paths the training compiles read.
+          python3 tools/perf.py build build/release --seed build/first/mcxx --pgo
+          cmp build/first/mcxx build/release/mcxx
           test "$(build/release/mcxx --version | sed -n '1s/^mcxx \([^ ]*\) (.*)$/\1/p')" = "$VERSION"
       # mcxx-x64-linux is what `mcxx upgrade` downloads. The archive is an mcpp toolchain directory.
       - name: Package

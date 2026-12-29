@@ -11,14 +11,19 @@ GCC 16.1 and 16.2 do not build these sources yet: their modules support fails on
 
 ## Release build
 
-A release is built by mcxx itself and carries a cache of precompiled runtime code. `tools/perf.py` does the steps,
-starting from any mcxx, such as the one mcpp built with LLVM:
+A release is built by mcxx itself, carries a cache of precompiled runtime code and is optimized with a profile of its
+own compiles. `tools/perf.py` does the steps, starting from any mcxx, such as the one mcpp built with LLVM:
 
 ```sh
 seed=$(find target -type f -path '*/bin/mcxx' -not -path 'target/.build/*')
-python3 tools/perf.py build build/release --seed "$seed"      # build/release/mcxx
-tools/toolchain.py build/release/mcxx build/toolchain         # for mcpp
+python3 tools/perf.py build build/release --seed "$seed" --pgo   # build/release/mcxx
+tools/toolchain.py build/release/mcxx build/toolchain            # for mcpp
 ```
+
+The profile makes the front end faster, so it shows in debug builds (7 to 15% less CPU time at `-O0`) and hardly at
+`-O3`. The compiler writes the same bytes with or without it. Without `--pgo` the build is quicker, and that is what
+the speed gate compares with upstream. The training runs under `setarch -R`, so that two builds of one commit in the
+same place give the same compiler; in another directory the profile, and so the compiler, differs slightly.
 
 `tools/selfhost.sh` builds mcxx with mcpp and itself three times over and checks that stages 2 and 3 are the same
 bytes. `tools/selfhost.sh <mcxx>` starts from that compiler instead of LLVM.

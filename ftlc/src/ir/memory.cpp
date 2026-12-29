@@ -1,13 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/passes.h"
+module ftlc.ir;
 
-#include "ir/alias.h"
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/util.h"
-#include "ir/x86_vops.h"
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 
@@ -1430,7 +1428,6 @@ bool load_through_alloca_phis(Function& f) {
     return changed;
 }
 
-namespace {
 struct JoinTails {
     static constexpr usize window = 16;
     struct Span {
@@ -1491,7 +1488,6 @@ struct JoinTails {
         return nullptr;
     }
 };
-}
 
 static Inst* join_fwd_value_at_end(JoinTails& t, Block* p, Block* join, const Inst* l, BaseOffset<Inst> at, int steps = 0,
                              int* splits = nullptr) {
@@ -1711,7 +1707,6 @@ static void join_fwd_make_phi(Block* b, usize k, const Vec<Inst*>& vals) {
     return false;
 }
 
-namespace {
 bool reload_arith(Op op) { return is_int_alu(op) || op == Op::Mul; }
 bool reload_same(const Inst* x, const Inst* y, const Block* b, usize j, int depth = 0) {
     if (x->block != b) return same_value(x, y);
@@ -1932,7 +1927,6 @@ void reload_move(Inst* i, Block* s, Block* p) {
         s->erase_at(s->index_of(x));
         p->insert_before_terminator(x);
     }
-}
 }
 
 bool phi_join_reloads(Function& f, bool loops) {
@@ -2230,3 +2224,5 @@ bool vector_from_lane_loads(Function& f) {
 }
 
 }
+
+}  // extern "C++"

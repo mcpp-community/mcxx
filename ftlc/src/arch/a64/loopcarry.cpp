@@ -1,10 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+module ftlc.ir;
+
+import std.compat;
+
+#if defined(FTL_ARCH_A64)
+
+extern "C++" {
 
 namespace Ftl::IR {
 
@@ -87,3 +90,7 @@ bool carry_loop_values(Function& f) {
 }
 
 }
+
+}  // extern "C++"
+
+#endif

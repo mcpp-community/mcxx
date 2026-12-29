@@ -1,11 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/passes.h"
+module ftlc.ir;
 
-#include "ir/alias.h"
-#include "ir/cfg.h"
-#include "ir/util.h"
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 
@@ -341,3 +341,5 @@ static bool promote_allocas_impl(Function& f, bool& lifetime_seen, const Vec<Ins
 }
 
 }
+
+}  // extern "C++"

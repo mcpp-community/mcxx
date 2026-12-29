@@ -1,0 +1,24 @@
+{
+  "candidate": "mcxx",
+  "compilers": {
+    "clang": {"cxx": "/path/to/llvm/bin/clang++"},
+    "gcc": {"cxx": "/path/to/gcc/bin/g++", "flags": [], "link": ["-static"]},
+    "mcxx": {"cxx": "/path/to/mcxx"},
+    "upstream": {"cxx": "/path/to/upstream/ftlc"}
+  },
+  "blood": {"path": "/path/to/blood", "env": {"BLOOD_CC": "/path/to/llvm/bin/clang"}},
+  "mcpp": {
+    "path": "mcpp",
+    "env": {},
+    "toolchains": {"gcc": "gcc@16.1.0", "clang": "llvm@23.1.6", "mcxx": "path:/path/to/mcxx-toolchain"}
+  },
+  "self_build": {"mcxx": "/path/to/mcxx", "upstream": "/path/to/upstream/ftlc"},
+  "real": [
+    {"name": "mcpp", "dir": "/path/to/mcpp", "impl": "src/build/prepare/build_dir.cpp", "iface": "src/diag.cppm",
+     "compilers": ["gcc", "clang", "mcxx"]}
+  ],
+  "project_sizes": [200],
+  "real_rounds": 3,
+  "cpus": "0-15",
+  "run_cpu": 2
+}

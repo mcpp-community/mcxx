@@ -1,10 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
-namespace {
 
 Type* Parser::sf_type(u32 sym) {
     if (sym == S___ftl_ld && !ld_used_ && !in_runtime()) ld_used_ = true;
@@ -378,7 +381,7 @@ Type* Parser::bitint_field_type(Type* decl, u32 w) {
 Type* Parser::bitint_type(u32 n, bool uns) {
     Type*& t = bitint_types_[n * 2 + uns];
     if (!t && n > 128)
-        fatal(peek().loc(), "this literal needs %u bits, and FTLC does not support that: the widest _BitInt is "
+        fatal(peek().loc(), "this literal needs %u bits, and mcxx does not support that: the widest _BitInt is "
               "128 bits (BITINT_MAXWIDTH)", n);
     if (!t) {
         Type* c = n > 64 ? int128_type(uns)
@@ -719,7 +722,7 @@ Expr* Parser::i128_binary(ExprKind op, Expr* l, Expr* r, SrcLoc loc) {
         return bin(
             op, cmp_type(), rt_call(uns ? "__ftl_u128_ucmp" : "__ftl_u128_scmp", {a, b}, loc), int_lit(0, int_type)
         );
-    if (op < ExprKind::Add || op > ExprKind::BitXor) fatal(loc, "this __int128 operator is not supported by FTLC yet");
+    if (op < ExprKind::Add || op > ExprKind::BitXor) fatal(loc, "this __int128 operator is not supported by mcxx yet");
     static const char* const fns[] = {"__ftl_u128_add", "__ftl_u128_sub", "__ftl_u128_mul", "__ftl_u128_sdiv",
         "__ftl_u128_srem", nullptr, nullptr, "__ftl_u128_and", "__ftl_u128_or", "__ftl_u128_xor"};
     const char* fn = uns && op == ExprKind::Div ? "__ftl_u128_udiv"
@@ -1017,6 +1020,11 @@ Expr* Parser::cast_full(Expr* e, Type* to, bool expl) {
             fatal(e->loc, "cannot convert '{}' to '{}'", Types::display(e->ty), Types::display(to));
         }
     }
+    if (to->kind == TypeKind::Ptr && to->base && to->base->kind != TypeKind::Func && !to->mem_of && target_is_x64 && fn_
+        && !static_init_ && !in_runtime()) [[unlikely]]
+        if (e->kind == ExprKind::FuncRef || (e->ty->kind == TypeKind::Ptr && e->ty->base && e->ty->base->kind == TypeKind::Func)
+            || e->ty->kind == TypeKind::Func)
+            if (Expr* address = kernel_address(e, to)) return address;
     if (Type* ft = e->kind == ExprKind::FuncRef && e->fn ? visible_func_type(e->fn)
             : e->ty->kind == TypeKind::Func                 ? e->ty
             : e->ty->kind == TypeKind::Ptr && e->ty->base && e->ty->base->kind == TypeKind::Func && !e->ty->mem_of
@@ -1053,6 +1061,7 @@ Expr* Parser::cast_full(Expr* e, Type* to, bool expl) {
         while (v->kind == ExprKind::Cast) v = v->a;
         if (v->kind != ExprKind::Int || v->var || (v->ival > 0 && v->ty->kind == TypeKind::Ptr))
             fp_cast_from_[String()].insert(sig_key(to->base));
+        if (target_is_x64 && fn_ && !static_init_) note_kernel_address(e, to);
     }
     if (to->kind == TypeKind::Ptr && e->ty->kind == TypeKind::Ptr && e->ty->base && e->ty->base->kind == TypeKind::Ptr
         && e->ty->base->base && e->ty->base->base->kind == TypeKind::Func && !e->ty->base->mem_of && !in_runtime()
@@ -1553,4 +1562,5 @@ Expr* Parser::condition(Expr* e) {
 }
 
 }
-}
+
+}  // extern "C++"

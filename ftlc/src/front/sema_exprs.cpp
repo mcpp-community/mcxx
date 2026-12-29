@@ -1,12 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
-#include "ir/neon_vops.h"
-#include "ir/x86_vops.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
-namespace {
 
 Expr* Parser::mk(ExprKind k, Type* ty, SrcLoc loc) {
     static const Expr blank{};
@@ -430,7 +431,7 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
         } else if (cxx() && x->ty->is_class()) {
             seq = comma(seq, assign(slot, cast(addr_of(materialize(x)), long_type)));
         } else {
-            fatal(x->loc, "a variadic argument of type '{}' is not supported by FTLC yet",
+            fatal(x->loc, "a variadic argument of type '{}' is not supported by mcxx yet",
                   Types::display(x->ty));
         }
         all = reversed ? comma(seq, all) : comma(all, seq);
@@ -3220,4 +3221,5 @@ Expr* Parser::lvalue_first(Expr*& l, SrcLoc loc) {
 }
 
 }
-}
+
+}  // extern "C++"

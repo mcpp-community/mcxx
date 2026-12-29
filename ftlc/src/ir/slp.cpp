@@ -1,11 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/alias.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
-#include "ir/x86_vops.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 static Inst* last_phi(Block* b) {
@@ -1013,6 +1013,18 @@ class Pass {
                 Inst* x = y->ops[s];
                 Inst* p1 = y->ops[1 - s];
                 if (x->op != Op::FAdd || x->block != b || gone(x) || x == p1 || live_uses(x) != 1) continue;
+                // The two terms of the inner addition go first: of (dx*dx + dy*dy) + dz*dz these are x and y, as
+                // they are stored. Pairing y with z instead reads across two stores, which the processor cannot
+                // forward.
+                Inst* p = x->ops[0];
+                Inst* q = x->ops[1];
+                if (p->op == q->op && p->block == b && q->block == b && p->ty == Ty::F64 && p != q && !gone(p)
+                    && !gone(q)
+                    && (p->op == Op::FAdd || p->op == Op::FSub || p->op == Op::FMul || p->op == Op::FDiv)) {
+                    if (at(p) > at(q)) swap(p, q);
+                    Inst* l[4] = {p, q};
+                    if (tree(l, nullptr)) return true;
+                }
                 for (int t = 0; t < 2; ++t) {
                     Inst* p0 = x->ops[t];
                     if (p0->op != p1->op || p0->block != b || p0->ty != Ty::F64 || p0 == p1 || at(p0) > at(p1)
@@ -1056,8 +1068,19 @@ class Pass {
         stable_sort(ss, [](const S& x, const S& y) { return addr_less(x.a, y.a); });
         if (pairs_) {
             for (usize k = 0; k + 1 < ss.size(); ++k) {
-                if (!ss[k].a.ok || !ss[k + 1].a.same_terms(ss[k].a) || ss[k + 1].a.off != ss[k].a.off + 8) continue;
-                Array<Inst*, 4> g = {ss[k].st, ss[k + 1].st, nullptr, nullptr};
+                if (!ss[k].a.ok) continue;
+                // The partner is the store of the next 8 bytes that is nearest in the block: where an address is
+                // written more than once, as after unrolling, the one next in address order belongs to another.
+                usize best = ss.size();
+                // Looked for among the next 32, so a block of many writes costs no more than its length.
+                for (usize j = k + 1; j < min(ss.size(), k + 33) && ss[j].a.same_terms(ss[k].a)
+                     && ss[j].a.off <= ss[k].a.off + 8; ++j)
+                    if (ss[j].a.off == ss[k].a.off + 8
+                        && (best == ss.size()
+                            || std::abs(at(ss[j].st) - at(ss[k].st)) < std::abs(at(ss[best].st) - at(ss[k].st))))
+                        best = j;
+                if (best == ss.size()) continue;
+                Array<Inst*, 4> g = {ss[k].st, ss[best].st, nullptr, nullptr};
                 i32 lo, hi;
                 span(g.data(), lo, hi);
                 Inst* vals[4] = {g[0]->ops[1], g[1]->ops[1]};
@@ -1232,3 +1255,5 @@ bool slp_vectorize_int(const Module& m, Function& f) {
 }
 
 }
+
+}  // extern "C++"

@@ -1,9 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 
@@ -303,3 +305,5 @@ void realign_locals(Function& f) {
 }
 
 }
+
+}  // extern "C++"

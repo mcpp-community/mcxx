@@ -1,9 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/alias.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 
@@ -255,21 +257,18 @@ void AliasInfo::compute_roots() const {
         if (usize(i->id) >= ncls) return 1;
         if (cls[i->id] != unknown_class) return class_bit(cls[i->id]);
         if (i->ty != Ty::I64) return 0;
-#define FTL_INDEX(b) (b(Op::Const) | b(Op::SExt) | b(Op::ZExt) | b(Op::Clz) | b(Op::Ctz) | b(Op::Popcnt))
-#define FTL_MIXED(b) \
-    (b(Op::Mul) | b(Op::Shl) | b(Op::Shr) | b(Op::Sar) | b(Op::MulHS) | b(Op::MulHU) | b(Op::SDiv) | b(Op::UDiv) \
-     | b(Op::SRem) | b(Op::URem) | b(Op::Neg) | b(Op::Not) | b(Op::Rotl) | b(Op::Bswap) | b(Op::Add) | b(Op::Sub) \
-     | b(Op::And) | b(Op::Or) | b(Op::Xor) | b(Op::Phi) | b(Op::Copy) | b(Op::GOp))
-        if (op_in(i->op, FTL_INDEX(op_bit_lo), FTL_INDEX(op_bit_hi))) return 0;
-        if (op_in(i->op, FTL_MIXED(op_bit_lo), FTL_MIXED(op_bit_hi))) {
+    static constexpr OpSet index_ops{Op::Const, Op::SExt, Op::ZExt, Op::Clz, Op::Ctz, Op::Popcnt};
+        static constexpr OpSet mixed_ops{
+            Op::Mul, Op::Shl, Op::Shr, Op::Sar, Op::MulHS, Op::MulHU, Op::SDiv, Op::UDiv, Op::SRem, Op::URem, Op::Neg,
+            Op::Not, Op::Rotl, Op::Bswap, Op::Add, Op::Sub, Op::And, Op::Or, Op::Xor, Op::Phi, Op::Copy, Op::GOp};
+        if (index_ops.has(i->op)) return 0;
+        if (mixed_ops.has(i->op)) {
             u64 m = 0;
             vary = true;
             for (Inst* o : i->ops) m |= roots[o->id];
             if (m && !(m & 1) && rebases(i)) m |= 1;
             return m;
         }
-#undef FTL_INDEX
-#undef FTL_MIXED
         switch (i->op) {
             case Op::Select: vary = true; return roots[i->ops[1]->id] | roots[i->ops[2]->id];
             case Op::Load: return i->tbaa == TbaaHdr && !f.stack_vectors ? vec_buffer_bit : 1;
@@ -361,7 +360,6 @@ void AliasInfo::compute_arg_based() const {
         fatal("internal: {}: arg_based computed late differs from the eager one", f_->name);
 }
 
-namespace {
 bool is_atomic_access(AsmOp k) {
     switch (k) {
         case AsmOp::AtomicLoad: case AsmOp::AtomicStore: case AsmOp::AtomicXchg:
@@ -369,7 +367,6 @@ bool is_atomic_access(AsmOp k) {
         case AsmOp::AtomicOr:   case AsmOp::AtomicXor:   case AsmOp::AtomicNand: return true;
         default: return false;
     }
-}
 }
 
 namespace {
@@ -814,3 +811,5 @@ bool shared_index_form(const AliasInfo& ai, Inst* addr, i32 c, IndexPart* v, i64
 }
 
 }
+
+}  // extern "C++"

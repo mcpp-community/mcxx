@@ -1,12 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/alias.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-namespace {
 
 constexpr usize max_inner = 24;
 constexpr usize max_header = 16;
@@ -358,8 +359,6 @@ struct Jam {
     }
 };
 
-}
-
 bool unroll_and_jam(const Module& m, Function& f) {
     if (none_of(f.blocks, [](const Block* b) {
             return contains(b->succs, b)
@@ -377,3 +376,5 @@ bool unroll_and_jam(const Module& m, Function& f) {
 }
 
 }
+
+}  // extern "C++"

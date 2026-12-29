@@ -1,27 +1,24 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
-#include "ir/x86_vops.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 
-#define FTL_EXT_OPS(b) (b(Op::SExt) | b(Op::ZExt) | b(Op::SExt8) | b(Op::ZExt8) | b(Op::SExt16) | b(Op::ZExt16))
-static bool is_ext(Op op) { return op_in(op, FTL_EXT_OPS(op_bit_lo), FTL_EXT_OPS(op_bit_hi)); }
-
-namespace {
+static constexpr OpSet ext_ops{Op::SExt, Op::ZExt, Op::SExt8, Op::ZExt8, Op::SExt16, Op::ZExt16};
+static bool is_ext(Op op) { return ext_ops.has(op); }
 
 class ExtFolder {
    public:
     explicit ExtFolder(Function& f) : f_(f) {}
 
     bool run() {
-        constexpr u64 lo = FTL_EXT_OPS(op_bit_lo) | op_bit_lo(Op::Store);
-        constexpr u64 hi = FTL_EXT_OPS(op_bit_hi) | op_bit_hi(Op::Store);
         for (Inst* i : insts_of(f_))
-            if (op_in(i->op, lo, hi)
+            if ((ext_ops.has(i->op) || i->op == Op::Store)
                 && (i->op != Op::Store || ((i->mem == Ty::I8 || i->mem == Ty::I16) && is_ext(i->ops[1]->op))))
                 work_.push_back(i);
         if (work_.empty()) return false;
@@ -412,8 +409,6 @@ class ExtFolder {
     }
 };
 
-}
-
 bool fold_extensions(Function& f) {
     return ExtFolder(f).run();
 }
@@ -421,10 +416,8 @@ bool fold_extensions(Function& f) {
 static bool narrowable(const Inst* v) {
     if (v->ty != Ty::I64) return false;
     if (v->op == Op::Shl) return v->ops[1]->is_const() && v->ops[1]->imm >= 0 && v->ops[1]->imm < 32;
-#define FTL_NARROWABLE(b) \
-    (b(Op::Add) | b(Op::Sub) | b(Op::Mul) | b(Op::And) | b(Op::Or) | b(Op::Xor) | b(Op::Neg) | b(Op::Not))
-    return op_in(v->op, FTL_NARROWABLE(op_bit_lo), FTL_NARROWABLE(op_bit_hi));
-#undef FTL_NARROWABLE
+    static constexpr OpSet narrowable_ops{Op::Add, Op::Sub, Op::Mul, Op::And, Op::Or, Op::Xor, Op::Neg, Op::Not};
+    return narrowable_ops.has(v->op);
 }
 static bool widened(const Inst* o) {
     return ((o->op == Op::SExt || o->op == Op::ZExt) && o->ops[0]->ty == Ty::I32)
@@ -818,12 +811,11 @@ bool split_chain_sign_loads(Function& f) {
         if (any_of(lows, [&](const Low& l) { return l.u == a; })) return true;
         if (depth >= 16 || --budget < 0) return false;
         if (a->op == Op::Load) return (a->mem == Ty::I8 || a->mem == Ty::I16) && self(a->ops[0], self, depth + 1);
-#define FTL_REACH(b) \
-    (b(Op::SExt8) | b(Op::SExt16) | b(Op::Add) | b(Op::Sub) | b(Op::Shl) | b(Op::Mul) | b(Op::And) | b(Op::Or) \
-     | b(Op::ZExt) | b(Op::SExt) | b(Op::Trunc) | b(Op::ZExt8) | b(Op::ZExt16))
-        return op_in(a->op, FTL_REACH(op_bit_lo), FTL_REACH(op_bit_hi))
+        static constexpr OpSet reach_ops{
+            Op::SExt8, Op::SExt16, Op::Add, Op::Sub, Op::Shl, Op::Mul, Op::And, Op::Or, Op::ZExt, Op::SExt, Op::Trunc,
+            Op::ZExt8, Op::ZExt16};
+        return reach_ops.has(a->op)
             && any_of(a->ops, [&](const Inst* o) { return self(o, self, depth + 1); });
-#undef FTL_REACH
     };
     auto feeds_link = [&](const Inst* v, Ty mem, auto& self, int depth) -> bool {
         if (usize(v->id) >= n) return false;
@@ -852,12 +844,10 @@ bool split_chain_sign_loads(Function& f) {
         if (a->op == Op::And || a->op == Op::ZExt8 || a->op == Op::ZExt16)
             for (const Inst* o : a->ops)
                 if (!o->is_const() && narrow_link(o)) return true;
-#define FTL_LINK(b) \
-    (b(Op::And) | b(Op::ZExt8) | b(Op::ZExt16) | b(Op::Add) | b(Op::Sub) | b(Op::Shl) | b(Op::Mul) | b(Op::Or) \
-     | b(Op::ZExt) | b(Op::SExt) | b(Op::Trunc))
-        return op_in(a->op, FTL_LINK(op_bit_lo), FTL_LINK(op_bit_hi))
+        static constexpr OpSet link_ops{
+            Op::And, Op::ZExt8, Op::ZExt16, Op::Add, Op::Sub, Op::Shl, Op::Mul, Op::Or, Op::ZExt, Op::SExt, Op::Trunc};
+        return link_ops.has(a->op)
             && any_of(a->ops, [&](const Inst* o) { return self(o, self, depth + 1); });
-#undef FTL_LINK
     };
     bool changed = false;
     Vec<Inst*> phis, loads;
@@ -1035,3 +1025,5 @@ bool drop_undemanded_extensions(Function& f) {
 #undef FTL_EXT_OPS
 
 }
+
+}  // extern "C++"

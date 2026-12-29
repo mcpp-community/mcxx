@@ -1,26 +1,20 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "backend/backend.h"
+module ftlc.codegen;
 
-#include "arch/x64/x64_asm.h"
-#include "backend/funcalloc.h"
-#include "ir/alias.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
-#include "ir/x86_vops.h"
-#include "support/parallel.h"
+import std.compat;
+import ftlc.sys;
 
-#include <fcntl.h>
-#include <unistd.h>
+#if defined(FTL_ARCH_X64)
+
+extern "C++" {
 
 namespace Ftl::Backend {
 
 using namespace IR;
 using namespace X64;
 
-namespace {
 thread_local const char* codegen_fn = "?";
 
 struct SymReloc {
@@ -796,9 +790,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
         return i->op == Op::GlobalAddr && i->imm >= 0 && mod_.globals[i->imm].tls;
     }
     static bool is_materializable(Op op) {
-#define FTL_MATERIAL(b) (b(Op::Const) | b(Op::FConst) | b(Op::Alloca) | b(Op::GlobalAddr) | b(Op::StrAddr))
-        return op_in(op, FTL_MATERIAL(op_bit_lo), FTL_MATERIAL(op_bit_hi));
-#undef FTL_MATERIAL
+        static constexpr OpSet material_ops{Op::Const, Op::FConst, Op::Alloca, Op::GlobalAddr, Op::StrAddr};
+        return material_ops.has(op);
     }
 
     bool loop_mul_const_ = false;
@@ -817,13 +810,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
         bool stack_args = false, ymm = false, zmm = false, tls = false, frame_addr = false;
     };
     [[gnu::always_inline]] void frame_note(FrameScan& s, const Inst* i) const {
-#define FTL_FRAME_OPS(b) (b(Op::VOp) | b(Op::GlobalAddr) | b(Op::MemCopy) | b(Op::Call) | b(Op::Ret) | b(Op::Syscall))
+        static constexpr OpSet frame_ops{Op::VOp, Op::GlobalAddr, Op::MemCopy, Op::Call, Op::Ret, Op::Syscall};
         Op op = i->op;
         s.ops[u32(op) >> 6] |= u64{1} << (u32(op) & 63);
         static_assert(u32(Ty::V512) < 32, "FrameScan::tys: one bit per Ty");
         s.tys |= 1u << u32(i->ty);
-        if (!op_in(op, FTL_FRAME_OPS(op_bit_lo), FTL_FRAME_OPS(op_bit_hi))) return;
-#undef FTL_FRAME_OPS
+        if (!frame_ops.has(op)) return;
         if (op == Op::VOp) {
             s.ymm |= (i->imm & vop_l256) != 0;
             s.zmm |= (i->imm & vop_evex) != 0;
@@ -1974,21 +1966,17 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
 
     static bool fixed_reg_op(Op op) {
-#define FTL_FIXED_OPS(b)                                                                                          \
-    (b(Op::Arg) | b(Op::Shl) | b(Op::Shr) | b(Op::Sar) | b(Op::Rotl) | b(Op::SDiv) | b(Op::UDiv) | b(Op::SRem)     \
-     | b(Op::URem) | b(Op::MulHS) | b(Op::MulHU) | b(Op::Select) | b(Op::Call) | b(Op::Syscall) | b(Op::MemCopy) \
-     | b(Op::Switch) | b(Op::VOp))
-        return op_in(op, FTL_FIXED_OPS(op_bit_lo), FTL_FIXED_OPS(op_bit_hi));
-#undef FTL_FIXED_OPS
+        static constexpr OpSet fixed_ops{
+            Op::Arg, Op::Shl, Op::Shr, Op::Sar, Op::Rotl, Op::SDiv, Op::UDiv, Op::SRem, Op::URem, Op::MulHS, Op::MulHU,
+            Op::Select, Op::Call, Op::Syscall, Op::MemCopy, Op::Switch, Op::VOp};
+        return fixed_ops.has(op);
     }
     static bool is_two_address(Op op) {
-#define FTL_TWO(b) \
-    (b(Op::Add) | b(Op::Sub) | b(Op::Mul) | b(Op::And) | b(Op::Or) | b(Op::Xor) | b(Op::Shl) | b(Op::Sar) \
-     | b(Op::Shr) | b(Op::Neg) | b(Op::Not) | b(Op::FAdd) | b(Op::FSub) | b(Op::FMul) | b(Op::FDiv) | b(Op::FMin) \
-     | b(Op::FMax) | b(Op::Bswap) | b(Op::FNeg) | b(Op::FAbs) | b(Op::VLane) | b(Op::Copy) | b(Op::SExt) \
-     | b(Op::ZExt) | b(Op::Trunc))
-        return op_in(op, FTL_TWO(op_bit_lo), FTL_TWO(op_bit_hi));
-#undef FTL_TWO
+        static constexpr OpSet two_ops{
+            Op::Add, Op::Sub, Op::Mul, Op::And, Op::Or, Op::Xor, Op::Shl, Op::Sar, Op::Shr, Op::Neg, Op::Not, Op::FAdd,
+            Op::FSub, Op::FMul, Op::FDiv, Op::FMin, Op::FMax, Op::Bswap, Op::FNeg, Op::FAbs, Op::VLane, Op::Copy,
+            Op::SExt, Op::ZExt, Op::Trunc};
+        return two_ops.has(op);
     }
 
     void fma_hints(const Inst* i, LiveInterval& iv) const {
@@ -2229,12 +2217,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
         return skip_[x->id] == Fold::None || (skip_[x->id] == Fold::Remat && x->op != Op::FConst);
     }
     void fold_scaled_adds() {
-#define FTL_SCALED(b)                                                                                              \
-    (b(Op::Add) | b(Op::And) | b(Op::SExt) | b(Op::ZExt) | b(Op::Trunc) | b(Op::Bswap) | b(Op::ZExt8) | b(Op::SExt8) \
-     | b(Op::ZExt16) | b(Op::SExt16) | b(Op::Shl) | b(Op::Mul))
+        static constexpr OpSet scaled_ops{
+            Op::Add, Op::And, Op::SExt, Op::ZExt, Op::Trunc, Op::Bswap, Op::ZExt8, Op::SExt8, Op::ZExt16, Op::SExt16,
+            Op::Shl, Op::Mul};
         for (Block* b : f_.blocks)
             for (Inst* y : b->insts) {
-                if (!op_in(y->op, FTL_SCALED(op_bit_lo), FTL_SCALED(op_bit_hi))) continue;
+                if (!scaled_ops.has(y->op)) continue;
                 if (y->op == Op::Add) {
                     scaled_disp_add(y, b);
                     continue;
@@ -2340,7 +2328,6 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     if ((!skip_[u->id] || skip_[u->id] == Fold::LeaAdd) && u->ops[0] == y) swap_operands(u);
                 skip_[y->id] = Fold::ScaledIndex;
             }
-#undef FTL_SCALED
     }
     static i32 lea_scale(const Inst* m) {
         if (m->op == Op::Shl) return m->ops[1]->imm >= 1 && m->ops[1]->imm <= 3 ? 1 << m->ops[1]->imm : 0;
@@ -5445,11 +5432,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
 
     bool fast_exit_op(Inst* i) {
         if (i->op == Op::Shl || i->op == Op::Shr || i->op == Op::Sar) return i->ty != Ty::V128 && is_imm32(i->ops[1]);
-#define FTL_FAST(b) \
-    (b(Op::Mul) | b(Op::Copy) | b(Op::Const) | b(Op::FConst) | b(Op::Load) | b(Op::FAdd) | b(Op::FSub) | b(Op::FMul))
-        if (is_int_alu(i->op) || op_in(i->op, FTL_FAST(op_bit_lo), FTL_FAST(op_bit_hi)))
+        static constexpr OpSet fast_ops{
+            Op::Mul, Op::Copy, Op::Const, Op::FConst, Op::Load, Op::FAdd, Op::FSub, Op::FMul};
+        if (is_int_alu(i->op) || fast_ops.has(i->op))
             return i->ty == Ty::I32 || i->ty == Ty::I64 || i->ty == Ty::F64;
-#undef FTL_FAST
         switch (i->op) {
             case Op::Alloca:
             case Op::StrAddr: return true;
@@ -6963,11 +6949,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
     RegMask base_held_ = 0;
     Reg resolve_tmp(Reg r) { return r == STmp ? scratch1() : r == GTmp ? scratch2() : r == XS ? xs() : r; }
     static bool owns_rax(const Inst* i) {
-#define FTL_RAX(b) \
-    (b(Op::SDiv) | b(Op::UDiv) | b(Op::SRem) | b(Op::URem) | b(Op::MulHS) | b(Op::MulHU) | b(Op::Call) | b(Op::MemCopy))
-        if (op_in(i->op, FTL_RAX(op_bit_lo), FTL_RAX(op_bit_hi))) return true;
+        static constexpr OpSet rax_ops{
+            Op::SDiv, Op::UDiv, Op::SRem, Op::URem, Op::MulHS, Op::MulHU, Op::Call, Op::MemCopy};
+        if (rax_ops.has(i->op)) return true;
         return i->op == Op::Syscall && !is_inline_atomic_op(i);
-#undef FTL_RAX
     }
     static bool is_inline_atomic_op(const Inst* i) {
         if (i->op != Op::Syscall) return false;
@@ -8399,8 +8384,6 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
     FuncGen(*f, m, out, opts).run();
 }
 
-}
-
 #if defined(__GNUC__) && !defined(__clang__) && !defined(__FTLC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wsubobject-linkage"
@@ -8687,8 +8670,6 @@ static void emit_start(Image& img, const Module& m, bool stack_protector) {
     }
 }
 
-namespace {
-
 template <class T>
 struct Ordinals {
     Vec<T> list;
@@ -8968,9 +8949,6 @@ bool decode_code(StringView in, const CodeRefs& refs, FuncCode& fc) {
     return in.empty();
 }
 
-}
-
-namespace {
 struct RtMemoEntry {
     u64 lo, hi;
     u32 at, size;
@@ -8987,7 +8965,6 @@ constexpr u64 rtmemo_names[1] = {};
 constexpr usize rtmemo_name_count = 0;
 #endif
 #include "ftlc_src_digest.h"
-}
 
 FuncMemo* func_memo = nullptr;
 
@@ -9026,7 +9003,7 @@ static CodeRefs memo_refs_mem(const MemoPending& p) {
 
 static String read_memo_file(const String& path) {
     String out;
-    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    int fd = ::open(path.c_str(), Sys::ORdOnly | Sys::OCloexec);
     if (fd < 0) return out;
     char buf[65536];
     for (isize n; (n = ::read(fd, buf, sizeof buf)) > 0;) out.append(buf, usize(n));
@@ -9361,3 +9338,7 @@ void Executable::write(const char* path) {
 }
 
 }
+
+}  // extern "C++"
+
+#endif

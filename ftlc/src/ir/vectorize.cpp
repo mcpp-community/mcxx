@@ -1,16 +1,15 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/cfg.h"
-#include "ir/facts.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
+
 #include "ir/loop_driver.h"
-#include "ir/neon_vops.h"
-#include "ir/passes.h"
-#include "ir/util.h"
-#include "ir/x86_vops.h"
 
 namespace Ftl::IR {
-namespace {
 
 constexpr int unroll = 2;
 
@@ -3098,7 +3097,11 @@ class IntVectorizer : public LoopDriver<IntVectorizer> {
                         }
                         Inst* h = r.wide->op == Op::SExt ? vmake(v, Op::Sar, {x, ib_.entry_const(Ty::I32, 31)})
                                                          : get(ib_.entry_const(Ty::I32, 0));
-                        acc_next[ri].push_back(qop(v, 0xD4, a, qop(v, 0xD4, qop(v, 0x62, x, h), qop(v, 0x6A, x, h))));
+                        // Named, here and below, so that the instructions are emitted in one order whichever
+                        // compiler built this one: the two arguments of a call are evaluated in either.
+                        Inst* high = qop(v, 0x6A, x, h);
+                        Inst* low = qop(v, 0x62, x, h);
+                        acc_next[ri].push_back(qop(v, 0xD4, a, qop(v, 0xD4, low, high)));
                         continue;
                     }
                     if (grouped && r.op == Op::Add && !r.count && !r.minmax && r.val->op == Op::Load && r.val->mem != lane_
@@ -3618,11 +3621,17 @@ class IntVectorizer : public LoopDriver<IntVectorizer> {
                     a->imm = 0xD4 | (t == Ty::V256 ? vop_l256 | vop_d256 | vop_x256 | vop_y256 : 0);
                     return a;
                 };
-                Inst* q = reds_[r].wide ? vsum
-                    : addq(un(un(vsum, Ty::V128, x86_vop_low128), Ty::V256, x86_vop_pmovx_ymm(false, 5)),
-                           un(un(vsum, Ty::V128, x86_vop_high128), Ty::V256, x86_vop_pmovx_ymm(false, 5)), Ty::V256);
-                if (q->ty == Ty::V256)
-                    q = addq(un(q, Ty::V128, x86_vop_low128), un(q, Ty::V128, x86_vop_high128), Ty::V128);
+                Inst* q = vsum;
+                if (!reds_[r].wide) {
+                    Inst* high = un(un(vsum, Ty::V128, x86_vop_high128), Ty::V256, x86_vop_pmovx_ymm(false, 5));
+                    Inst* low = un(un(vsum, Ty::V128, x86_vop_low128), Ty::V256, x86_vop_pmovx_ymm(false, 5));
+                    q = addq(low, high, Ty::V256);
+                }
+                if (q->ty == Ty::V256) {
+                    Inst* high = un(q, Ty::V128, x86_vop_high128);
+                    Inst* low = un(q, Ty::V128, x86_vop_low128);
+                    q = addq(low, high, Ty::V128);
+                }
                 q = addq(q, un(q, Ty::V128, 0x70 | vop_unary | vop_has_imm | i64{0x4E} << vop_imm_shift), Ty::V128);
                 Inst* e = mb.make(Op::VToInt, Ty::I64, {q});
                 e->imm = i64(VToIntKind::Low64);
@@ -3693,8 +3702,6 @@ class IntVectorizer : public LoopDriver<IntVectorizer> {
             half_step(b, true);
     }
 };
-
-}
 
 bool collapse_nests(Function& f) {
     bool changed = false;
@@ -4964,7 +4971,6 @@ class SearchVectorizer {
     }
 };
 
-namespace {
 class InterleaveVectorizer {
    public:
     explicit InterleaveVectorizer(Function& f) : f_(f) {}
@@ -5481,7 +5487,11 @@ class InterleaveVectorizer {
             join_exit(f_, c, m, {}, {});
             return;
         }
-        Inst* h = target_has_neon ? acc1 : op128(half(acc1, x86_vop_low128), half(acc1, x86_vop_high128));
+        Inst* h = acc1;
+        if (!target_has_neon) {
+            Inst* high = half(acc1, x86_vop_high128);  // first, whichever compiler built this one
+            h = op128(half(acc1, x86_vop_low128), high);
+        }
         for (i64 sh : {i64{0x4E}, i64{0xB1}})
             if (sh == 0x4E || lt_ == Ty::I32) h = op128(h, half(h, 0x70 | vop_unary | vop_has_imm | sh << vop_imm_shift));
         Inst* e = mb.make(Op::VToInt, lt_, {h});
@@ -5492,7 +5502,6 @@ class InterleaveVectorizer {
         join_exit(f_, c, m, {r1_}, {folded});
     }
 };
-}
 
 struct Narrowed {
     Block* b;
@@ -5956,3 +5965,5 @@ bool align_fill_loops(Function& f) {
 }
 
 }
+
+}  // extern "C++"

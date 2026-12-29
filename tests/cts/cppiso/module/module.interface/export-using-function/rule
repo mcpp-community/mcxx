@@ -1,0 +1,1 @@
+export using re-exports a function and a type of the global module.

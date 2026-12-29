@@ -1,13 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-
-namespace {
 
 constexpr usize max_loop_insts = 100;
 constexpr usize max_growth = 160;
@@ -309,8 +309,6 @@ bool defined_before(const Inst* v, int d, i32 at) {
     return std::ranges::all_of(v->ops, [&](const Inst* o) { return defined_before(o, d - 1, at); });
 }
 
-}
-
 bool unswitch_loops(Function& f) {
     Unswitcher u(f);
     find_candidates(f, u.loops, u.cands);
@@ -329,3 +327,5 @@ bool unswitch_loops(Function& f) {
 }
 
 }
+
+}  // extern "C++"

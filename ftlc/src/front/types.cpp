@@ -1,8 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/ast.h"
-#include "front/lexer.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -658,3 +661,5 @@ String display(const Type* t) {
 
 }
 }
+
+}  // extern "C++"

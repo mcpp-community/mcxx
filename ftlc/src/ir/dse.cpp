@@ -1,14 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/alias.h"
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-
-namespace {
 
 constexpr u64 all_bytes = ~u64{0};
 constexpr i64 search_steps = 24;
@@ -32,8 +31,6 @@ constexpr Array<bool, 128> memory_op = memory_ops();
 u64 byte_mask(i64 off, i64 w, i64 size) {
     if (w <= 0 || !within(off, w, 0, size)) return 0;
     return (w >= 64 ? all_bytes : (u64{1} << w) - 1) << off;
-}
-
 }
 
 static bool eliminate_dead_local_stores(Function& f, const AliasInfo& ai) {
@@ -612,3 +609,5 @@ bool eliminate_dead_stores(const Module& m, Function& f) {
 }
 
 }
+
+}  // extern "C++"

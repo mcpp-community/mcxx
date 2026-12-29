@@ -470,6 +470,13 @@ int utimes(const char* path, const struct timeval* tv) {
   if (tv) ts[0].tv_sec = tv[0].tv_sec, ts[0].tv_nsec = tv[0].tv_usec * 1000, ts[1].tv_sec = tv[1].tv_sec, ts[1].tv_nsec = tv[1].tv_usec * 1000;
   return utimensat(-100, path, tv ? ts : 0, 0);
 }
+static int __ftl_utimes_at(int dir, const char* path, const struct timeval* tv, int flags) {
+  struct timespec ts[2];
+  if (tv) ts[0].tv_sec = tv[0].tv_sec, ts[0].tv_nsec = tv[0].tv_usec * 1000, ts[1].tv_sec = tv[1].tv_sec, ts[1].tv_nsec = tv[1].tv_usec * 1000;
+  return utimensat(dir, path, tv ? ts : 0, flags);
+}
+int lutimes(const char* path, const struct timeval* tv) { return __ftl_utimes_at(-100, path, tv, 0x100); }
+int futimesat(int dir, const char* path, const struct timeval* tv) { return __ftl_utimes_at(dir, path, tv, 0); }
 unsigned major(unsigned long dev) { return (unsigned)(((dev >> 8) & 0xfff) | ((dev >> 32) & ~0xfffUL)); }
 unsigned minor(unsigned long dev) { return (unsigned)((dev & 0xff) | ((dev >> 12) & ~0xffUL)); }
 unsigned long makedev(unsigned ma, unsigned mi) {

@@ -1,0 +1,1 @@
+A namespace alias that is not exported is not visible to importers.

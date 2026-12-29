@@ -1,16 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/passes.h"
+module ftlc.ir;
 
-#include "ir/alias.h"
-#include "ir/cfg.h"
-#include "ir/util.h"
-#include "ir/x86_vops.h"
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-
-namespace {
 
 constexpr i64 span_max = 64;
 
@@ -43,8 +40,6 @@ bool const_bits(const Inst* s, i64& w, u64& bits) {
     if (v->op != Op::Const) return false;
     bits = u64(v->imm);
     return true;
-}
-
 }
 
 bool merge_constant_stores(Function& f, bool* fresh_loads) {
@@ -144,10 +139,9 @@ bool merge_constant_stores(Function& f, bool* fresh_loads) {
                 continue;
             }
             default:
-#define FTL_BARRIER(b) \
-    (b(Op::Call) | b(Op::Syscall) | b(Op::MemCopy) | b(Op::VMem) | b(Op::VOp) | b(Op::Br) | b(Op::CondBr) | b(Op::Ret))
-                if (gbase && op_in(i->op, FTL_BARRIER(op_bit_lo), FTL_BARRIER(op_bit_hi))) flush(b);
-#undef FTL_BARRIER
+                static constexpr OpSet barrier_ops{
+                    Op::Call, Op::Syscall, Op::MemCopy, Op::VMem, Op::VOp, Op::Br, Op::CondBr, Op::Ret};
+                if (gbase && barrier_ops.has(i->op)) flush(b);
                 continue;
             }
         }
@@ -533,7 +527,6 @@ bool split_reloaded_copies(Function& f) {
     return changed;
 }
 
-namespace {
 struct ByteLeaves {
     Inst* load[8] = {};
     int n = 0;
@@ -557,7 +550,6 @@ struct ByteLeaves {
         return true;
     }
 };
-}
 bool combine_byte_loads(Function& f) {
     bool changed = false;
     Vec<Pair<Inst*, usize>> ors;
@@ -619,7 +611,6 @@ bool combine_byte_loads(Function& f) {
     return changed;
 }
 
-namespace {
 struct StorePiece {
     Inst* store;
     Inst* root;
@@ -649,7 +640,6 @@ Inst* piece_root(Inst* v, i64 bytes, i64& sh) {
         }
     }
     return v;
-}
 }
 
 bool combine_byte_stores(Function& f) {
@@ -733,3 +723,5 @@ bool combine_byte_stores(Function& f) {
 }
 
 }
+
+}  // extern "C++"

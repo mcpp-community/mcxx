@@ -3526,11 +3526,13 @@ using __ranges_identity = identity;
 template <class R> using __ftl_it_t = decltype(begin(declval<R&>()));
 template <class R> concept __ftl_rng = !is_pointer_v<R> && requires { typename __ftl_it_t<R>; };
 template <class S, class I> concept __ftl_sent = requires(const I& i, const S& s) { i == s; };
-template <class I, class S> concept __ftl_in_it = !__ftl_rng<I> && input_iterator<I> && sentinel_for<S, I>;
+// The iterator form of an algorithm, not its range form: also for a directory_iterator, which is a range of itself.
+template <class I> concept __ftl_iter_arg = __ftl_iter_arg<I> || is_same_v<__ftl_it_t<I>, I>;
+template <class I, class S> concept __ftl_in_it = __ftl_iter_arg<I> && input_iterator<I> && sentinel_for<S, I>;
 template <class R> using __ftl_se_t = decltype(end(declval<R&>()));
 template <class R> concept __ftl_in_rng = __ftl_rng<R> && __ftl_in_it<__ftl_it_t<R>, __ftl_se_t<R>>;
 template <class F, class I, class P> concept __ftl_ipred = indirect_unary_predicate<F, __ftl_pj<I, P>>;
-template <class I, class S> concept __ftl_fw_it = !__ftl_rng<I> && forward_iterator<I> && sentinel_for<S, I>;
+template <class I, class S> concept __ftl_fw_it = __ftl_iter_arg<I> && forward_iterator<I> && sentinel_for<S, I>;
 template <class R> concept __ftl_fw_rng = __ftl_rng<R> && __ftl_fw_it<__ftl_it_t<R>, __ftl_se_t<R>>;
 template <class F, class I1, class P1, class I2, class P2> concept __ftl_ibpred = copy_constructible<F>
     && requires(F& f, P1& p1, P2& p2, I1 i, I2 j) { { invoke(f, invoke(p1, *i), invoke(p2, *j)) } -> convertible_to<bool>; };
@@ -4802,7 +4804,7 @@ template <class I, class S> I __ftl_last(I b, S e) {
   }
 }
 template <class I, class S, class C, class P> concept __ftl_sort_it =
-    !__ftl_rng<I> && random_access_iterator<I> && sentinel_for<S, I> && sortable<I, C, P>;
+    __ftl_iter_arg<I> && random_access_iterator<I> && sentinel_for<S, I> && sortable<I, C, P>;
 template <class R, class C, class P> concept __ftl_sort_rng = __ftl_rng<R>
     && __ftl_sort_it<__ftl_it_t<R>, __ftl_se_t<R>, C, P>;
 template <class I, class S, class C = __ranges_less, class P = identity> I __ranges_sort(I b, S s, C c = {}, P p = {}) requires __ftl_sort_it<I, S, C, P> {
@@ -4876,7 +4878,7 @@ template <class R, class C = __ranges_less, class P = identity> requires (__ftl_
 bool __ranges_is_sorted(R&& r, C c = {}, P p = {}) {
   return __ranges_is_sorted_until(begin(r), end(r), c, p) == end(r);
 }
-template <class I, class S, class F, class P = identity> I __ranges_partition_point(I b, S e, F f, P p = {}) requires (!__ftl_rng<I> && forward_iterator<I> && sentinel_for<S, I> && __ftl_ipred<F, I, P>) {
+template <class I, class S, class F, class P = identity> I __ranges_partition_point(I b, S e, F f, P p = {}) requires (__ftl_iter_arg<I> && forward_iterator<I> && sentinel_for<S, I> && __ftl_ipred<F, I, P>) {
   long n = __ftl_dist(b, e);
   while (n > 0) {
     long h = n >> 1;
@@ -5122,21 +5124,21 @@ template <class I, class S> requires(permutable<I> && sentinel_for<S, I>) auto _
 template <class R> requires(__ftl_rng<R> && permutable<__ftl_it_t<R>>) auto __ranges_rotate(R&& r, __ftl_it_t<R> mid) {
   return __ftl_dng<R>([&] { return __ranges_rotate(begin(r), mid, end(r)); });
 }
-template <class I> auto __ranges_shift_left(I b, I e, long n) requires (!__ftl_rng<I>) { return __ftl_mk_sub(b, shift_left(b, e, n)); }
+template <class I> auto __ranges_shift_left(I b, I e, long n) requires (__ftl_iter_arg<I>) { return __ftl_mk_sub(b, shift_left(b, e, n)); }
 template <class R> auto __ranges_shift_left(R&& r, long n) requires __ftl_rng<R> { return __ftl_dng<R>([&] { return __ranges_shift_left(begin(r), end(r), n); }); }
-template <class I> auto __ranges_shift_right(I b, I e, long n) requires (!__ftl_rng<I>) { return __ftl_mk_sub(shift_right(b, e, n), e); }
+template <class I> auto __ranges_shift_right(I b, I e, long n) requires (__ftl_iter_arg<I>) { return __ftl_mk_sub(shift_right(b, e, n), e); }
 template <class R> auto __ranges_shift_right(R&& r, long n) requires __ftl_rng<R> { return __ftl_dng<R>([&] { return __ranges_shift_right(begin(r), end(r), n); }); }
 template <class R, class G> requires(__ftl_rng<R> && random_access_iterator<__ftl_it_t<R>> && permutable<__ftl_it_t<R>>) auto __ranges_shuffle(R&& r, G&& g) {
   shuffle(begin(r), end(r), g);
   return __ftl_dng<R>([&] { return end(r); });
 }
-template <class I1, class S1, class I2, class S2> requires (!__ftl_rng<I1> && indirectly_swappable<I1, I2>) auto __ranges_swap_ranges(I1 i, S1 ie, I2 j, S2 je) {
+template <class I1, class S1, class I2, class S2> requires (__ftl_iter_arg<I1> && indirectly_swappable<I1, I2>) auto __ranges_swap_ranges(I1 i, S1 ie, I2 j, S2 je) {
   for (; i != ie && j != je; ++i, (void)++j) __ranges_iter_swap(i, j);
   return __ranges_in_in_result<I1, I2>{static_cast<I1&&>(i), static_cast<I2&&>(j)};
 }
 template <class R, class O> requires(__ftl_rng<R> && indirectly_swappable<__ftl_it_t<R>, __ftl_it_t<O>>) auto __ranges_swap_ranges(R&& a, O&& b) { return __ftl_dng<R, O>([&] { return __ranges_swap_ranges(begin(a), end(a), begin(b), end(b)); }); }
 template <class I, class S, class F, class P> concept __ftl_part_it =
-    !__ftl_rng<I> && permutable<I> && sentinel_for<S, I> && __ftl_ipred<F, I, P>;
+    __ftl_iter_arg<I> && permutable<I> && sentinel_for<S, I> && __ftl_ipred<F, I, P>;
 template <class R, class F, class P> concept __ftl_part_rng =
     __ftl_rng<R> && __ftl_part_it<decltype(begin(declval<R&>())), decltype(end(declval<R&>())), F, P>;
 template <class I, class S, class F, class P = identity> requires __ftl_part_it<I, S, F, P> auto __ranges_partition(I b, S s, F f, P p = {}) {
@@ -5295,7 +5297,7 @@ template <class R1, class R2, class C = __ranges_less, class P1 = identity, clas
   return __ftl_dng<R1, R2>([&] { return __ranges_partial_sort_copy(begin(a), end(a), begin(r), end(r), c, p1, p2); });
 }
 template <class I, class S, class C, class P> concept __ftl_perm_it =
-    !__ftl_rng<I> && bidirectional_iterator<I> && sentinel_for<S, I> && sortable<I, C, P>;
+    __ftl_iter_arg<I> && bidirectional_iterator<I> && sentinel_for<S, I> && sortable<I, C, P>;
 template <class R, class C, class P> concept __ftl_perm_rng = __ftl_rng<R>
     && __ftl_perm_it<__ftl_it_t<R>, __ftl_se_t<R>, C, P>;
 //@expand
@@ -5328,7 +5330,7 @@ __FTL_RANGES_HEAP(pop_heap)
 __FTL_RANGES_HEAP(make_heap)
 __FTL_RANGES_HEAP(sort_heap)
 #undef __FTL_RANGES_HEAP
-template <class I, class S, class C, class P> concept __ftl_heap_test_it = !__ftl_rng<I> && random_access_iterator<I>
+template <class I, class S, class C, class P> concept __ftl_heap_test_it = __ftl_iter_arg<I> && random_access_iterator<I>
     && sentinel_for<S, I> && copy_constructible<C> && __ftl_sort_cmp_ok<I, C, P>();
 template <class R, class C, class P> concept __ftl_heap_test_rng = __ftl_rng<R>
     && __ftl_heap_test_it<__ftl_it_t<R>, __ftl_se_t<R>, C, P>;
@@ -5480,39 +5482,39 @@ template <class I, class S, class T, class F> auto __ftl_fold_right(I first, S l
   while (first != tail) accum = invoke(f, *--tail, static_cast<U&&>(accum));
   return accum;
 }
-template <class I, class S, class T, class F> auto __ranges_fold_left_with_iter(I b, S e, T init, F f) requires (!__ftl_rng<I> && input_iterator<I> && sentinel_for<S, I> && __ftl_lfold<F, T, I>) {
+template <class I, class S, class T, class F> auto __ranges_fold_left_with_iter(I b, S e, T init, F f) requires (__ftl_iter_arg<I> && input_iterator<I> && sentinel_for<S, I> && __ftl_lfold<F, T, I>) {
   return __ftl_fold_left_wi(static_cast<I&&>(b), e, static_cast<T&&>(init), f);
 }
 template <class R, class T, class F> auto __ranges_fold_left_with_iter(R&& r, T init, F f) requires __ftl_rng<R> && input_iterator<__ftl_rit<R>> && __ftl_lfold<F, T, __ftl_rit<R>> {
   return __ftl_dng<R>([&] { return __ftl_fold_left_wi(begin(r), end(r), static_cast<T&&>(init), f); });
 }
-template <class I, class S, class T, class F> auto __ranges_fold_left(I b, S e, T init, F f) requires (!__ftl_rng<I> && input_iterator<I> && sentinel_for<S, I> && __ftl_lfold<F, T, I>) {
+template <class I, class S, class T, class F> auto __ranges_fold_left(I b, S e, T init, F f) requires (__ftl_iter_arg<I> && input_iterator<I> && sentinel_for<S, I> && __ftl_lfold<F, T, I>) {
   auto r = __ranges_fold_left_with_iter(static_cast<I&&>(b), e, static_cast<T&&>(init), f);
   return static_cast<decltype(r.value)&&>(r.value);
 }
 template <class R, class T, class F> auto __ranges_fold_left(R&& r, T init, F f) requires __ftl_rng<R> && input_iterator<__ftl_rit<R>> && __ftl_lfold<F, T, __ftl_rit<R>> {
   return __ranges_fold_left(begin(r), end(r), static_cast<T&&>(init), f);
 }
-template <class I, class S, class F> auto __ranges_fold_left_first_with_iter(I b, S e, F f) requires (!__ftl_rng<I> && __ftl_sent<S, I>) {
+template <class I, class S, class F> auto __ranges_fold_left_first_with_iter(I b, S e, F f) requires (__ftl_iter_arg<I> && __ftl_sent<S, I>) {
   return __ftl_fold_left_first_wi(static_cast<I&&>(b), e, f);
 }
 template <class R, class F> auto __ranges_fold_left_first_with_iter(R&& r, F f) requires __ftl_rng<R> {
   return __ftl_dng<R>([&] { return __ftl_fold_left_first_wi(begin(r), end(r), f); });
 }
-template <class I, class S, class F> auto __ranges_fold_left_first(I b, S e, F f) requires (!__ftl_rng<I> && __ftl_sent<S, I>) {
+template <class I, class S, class F> auto __ranges_fold_left_first(I b, S e, F f) requires (__ftl_iter_arg<I> && __ftl_sent<S, I>) {
   auto r = __ftl_fold_left_first_wi(static_cast<I&&>(b), e, f);
   return static_cast<decltype(r.value)&&>(r.value);
 }
 template <class R, class F> auto __ranges_fold_left_first(R&& r, F f) requires __ftl_rng<R> {
   return __ranges_fold_left_first(begin(r), end(r), f);
 }
-template <class I, class S, class T, class F> auto __ranges_fold_right(I b, S e, T init, F f) requires (!__ftl_rng<I> && input_iterator<I> && sentinel_for<S, I> && __ftl_rfold<F, T, I>) {
+template <class I, class S, class T, class F> auto __ranges_fold_right(I b, S e, T init, F f) requires (__ftl_iter_arg<I> && input_iterator<I> && sentinel_for<S, I> && __ftl_rfold<F, T, I>) {
   return __ftl_fold_right(static_cast<I&&>(b), e, init, f);
 }
 template <class R, class T, class F> auto __ranges_fold_right(R&& r, T init, F f) requires __ftl_rng<R> && input_iterator<__ftl_rit<R>> && __ftl_rfold<F, T, __ftl_rit<R>> {
   return __ranges_fold_right(begin(r), end(r), static_cast<T&&>(init), f);
 }
-template <class I, class S, class F> auto __ranges_fold_right_last(I first, S last, F f) requires (!__ftl_rng<I> && __ftl_sent<S, I>) {
+template <class I, class S, class F> auto __ranges_fold_right_last(I first, S last, F f) requires (__ftl_iter_arg<I> && __ftl_sent<S, I>) {
   using V = iter_value_t<I>;
   using U = decay_t<decltype(invoke(f, *first, declval<V>()))>;
   if (first == last) return optional<U>();
@@ -5530,14 +5532,14 @@ template <class R, class F> auto __ranges_fold_right_last(R&& r, F f) requires _
 template <class I, class O> concept __ftl_sample_ok = weakly_incrementable<O> && indirectly_writable<O, iter_reference_t<I>>
     && (forward_iterator<I> || random_access_iterator<O>);
 template <class R, class O, class G> O __ranges_sample(R&& r, O o, long n, G&& g) requires(__ftl_rng<R> && __ftl_sample_ok<decltype(begin(r)), O>) { return __ftl_sample(begin(r), end(r), static_cast<O&&>(o), n, g); }
-template <class I, class S, class O, class G> O __ranges_sample(I b, S e, O o, long n, G&& g) requires(!__ftl_rng<I> && __ftl_sent<S, I> && __ftl_sample_ok<I, O>) { return __ftl_sample(b, e, o, n, g); }
+template <class I, class S, class O, class G> O __ranges_sample(I b, S e, O o, long n, G&& g) requires(__ftl_iter_arg<I> && __ftl_sent<S, I> && __ftl_sample_ok<I, O>) { return __ftl_sample(b, e, o, n, g); }
 template <class O, class S, class T> requires(input_or_output_iterator<O> && sentinel_for<S, O> && weakly_incrementable<T> && indirectly_writable<O, const T&>)
 constexpr __ranges_out_value_result<O, T> __ranges_iota(O b, S e, T v) {
   for (; b != e; ++b, (void)++v) *b = as_const(v);
   return {static_cast<O&&>(b), static_cast<T&&>(v)};
 }
 template <class R, class T> requires __ftl_rng<R> auto __ranges_iota(R&& r, T v) { return __ftl_dng<R>([&] { return __ranges_iota(begin(r), end(r), v); }); }
-template <class I, class G> requires(!__ftl_rng<I> && random_access_iterator<I> && permutable<I>) auto __ranges_shuffle(I b, I e, G&& g) { return __ranges_shuffle(__ftl_mk_sub(b, e), static_cast<G&&>(g)); }
+template <class I, class G> requires(__ftl_iter_arg<I> && random_access_iterator<I> && permutable<I>) auto __ranges_shuffle(I b, I e, G&& g) { return __ranges_shuffle(__ftl_mk_sub(b, e), static_cast<G&&>(g)); }
 #define __FTL_RG_OBJ(n)                                                                                                \
   struct __ranges_obj_##n##_t {                                                                                        \
     template <class... A> requires requires(A&&... a) { __ranges_##n(static_cast<A&&>(a)...); }                         \
@@ -5573,7 +5575,7 @@ constexpr T* __ranges_construct_at(T* p, A&&... a) { return construct_at(p, stat
     __ranges_destroy(s, o);                                                                                            \
     throw;                                                                                                             \
   }
-template <class I, class S, class O, class S2> requires (!__ftl_rng<I> && constructible_from<__ftl_uval<O>, decltype(*declval<I&>())>) auto __ranges_uninitialized_copy(I i, S e, O o, S2 oe) {
+template <class I, class S, class O, class S2> requires (__ftl_iter_arg<I> && constructible_from<__ftl_uval<O>, decltype(*declval<I&>())>) auto __ranges_uninitialized_copy(I i, S e, O o, S2 oe) {
   __FTL_UNINIT(i != e && o != oe, (++i, (void)++o), (*i))
   return __ranges_in_out_result<I, O>{static_cast<I&&>(i), static_cast<O&&>(o)};
 }
@@ -5586,7 +5588,7 @@ template <class I, class N, class O, class S2> requires constructible_from<__ftl
   __FTL_UNINIT(n > 0 && o != oe, (++i, (void)++o, (void)--n), (*i))
   return __ranges_in_out_result<I, O>{static_cast<I&&>(i), static_cast<O&&>(o)};
 }
-template <class I, class S, class O, class S2> requires (!__ftl_rng<I> && constructible_from<__ftl_uval<O>, decltype(__ranges_iter_move(declval<I&>()))>) auto __ranges_uninitialized_move(I i, S e, O o, S2 oe) {
+template <class I, class S, class O, class S2> requires (__ftl_iter_arg<I> && constructible_from<__ftl_uval<O>, decltype(__ranges_iter_move(declval<I&>()))>) auto __ranges_uninitialized_move(I i, S e, O o, S2 oe) {
   __FTL_UNINIT(i != e && o != oe, (++i, (void)++o), (__ranges_iter_move(i)))
   return __ranges_in_out_result<I, O>{static_cast<I&&>(i), static_cast<O&&>(o)};
 }
@@ -5599,7 +5601,7 @@ template <class I, class N, class O, class S2> requires constructible_from<__ftl
   __FTL_UNINIT(n > 0 && o != oe, (++i, (void)++o, (void)--n), (__ranges_iter_move(i)))
   return __ranges_in_out_result<I, O>{static_cast<I&&>(i), static_cast<O&&>(o)};
 }
-template <class O, class S, class T> requires (!__ftl_rng<O> && constructible_from<__ftl_uval<O>, const T&>) O __ranges_uninitialized_fill(O o, S e, const T& v) {
+template <class O, class S, class T> requires (__ftl_iter_arg<O> && constructible_from<__ftl_uval<O>, const T&>) O __ranges_uninitialized_fill(O o, S e, const T& v) {
   __FTL_UNINIT(o != e, ++o, (v))
   return o;
 }
@@ -5608,7 +5610,7 @@ template <class O, class N, class T> requires constructible_from<__ftl_uval<O>, 
   __FTL_UNINIT(n > 0, (++o, (void)--n), (v))
   return o;
 }
-template <class O, class S> requires (!__ftl_rng<O> && default_initializable<__ftl_uval<O>>) O __ranges_uninitialized_default_construct(O o, S e) {
+template <class O, class S> requires (__ftl_iter_arg<O> && default_initializable<__ftl_uval<O>>) O __ranges_uninitialized_default_construct(O o, S e) {
   __FTL_UNINIT(o != e, ++o, )
   return o;
 }
@@ -5617,7 +5619,7 @@ template <class O, class N> requires default_initializable<__ftl_uval<O>> O __ra
   __FTL_UNINIT(n > 0, (++o, (void)--n), )
   return o;
 }
-template <class O, class S> requires (!__ftl_rng<O> && default_initializable<__ftl_uval<O>>) O __ranges_uninitialized_value_construct(O o, S e) {
+template <class O, class S> requires (__ftl_iter_arg<O> && default_initializable<__ftl_uval<O>>) O __ranges_uninitialized_value_construct(O o, S e) {
   __FTL_UNINIT(o != e, ++o, ())
   return o;
 }

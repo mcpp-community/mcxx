@@ -1,10 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
-namespace {
 
 Expr* Parser::wide_string_elements(Type* ty, Expr* init) {
     if (!init || ty->kind != TypeKind::Array) return init;
@@ -883,4 +886,5 @@ bool Parser::has_label(const Stmt* s) {
 }
 
 }
-}
+
+}  // extern "C++"

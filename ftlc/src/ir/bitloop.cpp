@@ -1,12 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-namespace {
 
 bool bit_test(Inst* c, Inst*& v, int& bit, bool& true_when_clear) {
     if (c->ops.size() != 2 || !c->ops[1]->is_const()) return false;
@@ -305,8 +306,6 @@ bool try_drain_loop(Function& f, Block* B, bool popcnt) {
     return true;
 }
 
-}
-
 bool recognize_bit_loops(Function& f, bool popcnt) {
     bool changed = false;
     usize n = f.blocks.size();
@@ -319,3 +318,5 @@ bool recognize_bit_loops(Function& f, bool popcnt) {
 }
 
 }
+
+}  // extern "C++"

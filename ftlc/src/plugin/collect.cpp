@@ -1,8 +1,12 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
-#include "plugin/plugin.h"
+module ftlc.front;
+
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -238,3 +242,5 @@ void Parser::run_collectors() {
 }
 
 }
+
+}  // extern "C++"

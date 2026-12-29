@@ -9,6 +9,7 @@ iosfwd.hpp
 utility.hpp
 adaptors.hpp
 map_set.hpp
+../../../../modules/opt/containers/chunk_index.cppm
 unordered.hpp
 algorithm.hpp
 memory.hpp

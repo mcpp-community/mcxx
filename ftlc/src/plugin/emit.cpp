@@ -1,17 +1,14 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#pragma once
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
+module ftlc.front;
 
-#include "plugin/emit.h"
-#include "support/diag.h"
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
 
 namespace Ftl::Plugin {
-
-namespace {
 
 constexpr StringView manifest_name = ".ftlc-outputs";
 constexpr StringView manifest_header = "ftlc-outputs 1";
@@ -42,9 +39,9 @@ String hex_hash(StringView bytes) {
     return buf;
 }
 
-const char* why(int e) { return e == ELOOP ? "a symlink is in the way" : std::strerror(e); }
+const char* why(int e) { return e == Sys::ELoop ? "a symlink is in the way" : std::strerror(e); }
 
-bool read_file(const String& path, String& out) { return read_regular_file(path, out, O_NOFOLLOW | O_NONBLOCK); }
+bool read_file(const String& path, String& out) { return read_regular_file(path, out, Sys::ONoFollow | Sys::ONonblock); }
 
 bool is_symlink(const String& path) {
     struct stat st;
@@ -78,8 +75,8 @@ bool make_dirs(const String& dir) {
         String problem;
         if (stat(d.c_str(), &st) == 0) {
             if (!S_ISDIR(st.st_mode)) problem = "'" + d + "' is not a directory";
-        } else if (mkdir(d.c_str(), 0777) != 0 && errno != EEXIST) {
-            problem = std::strerror(errno);
+        } else if (mkdir(d.c_str(), 0777) != 0 && Sys::error() != Sys::EExist) {
+            problem = std::strerror(Sys::error());
         }
         if (!problem.empty()) {
             report(DiagSeverity::Error, "cannot create the plugin output directory '" + dir + "': " + problem);
@@ -98,7 +95,7 @@ bool make_parents(const String& dir, StringView rel) {
             if (S_ISLNK(st.st_mode)) problem = "'" + d + "' is a symlink";
             else if (!S_ISDIR(st.st_mode)) problem = "'" + d + "' is not a directory";
         } else if (mkdir(d.c_str(), 0777) != 0) {
-            problem = "cannot create '" + d + "': " + std::strerror(errno);
+            problem = "cannot create '" + d + "': " + std::strerror(Sys::error());
         }
         if (!problem.empty()) {
             report(DiagSeverity::Error, "cannot write '" + dir + "/" + String(rel) + "': " + problem);
@@ -130,8 +127,6 @@ bool read_manifest(const String& file, Vec<Entry>& entries) {
         entries.push_back({String(line.substr(0, 16)), String(line.substr(17))});
     }
     return true;
-}
-
 }
 
 void run_emitters(const Vec<const Plugin*>& emitters, const Program& p, Vec<Emitted>& out) {
@@ -191,13 +186,13 @@ void write_outputs(const String& dir, const Vec<Emitted>& files, bool trace, Vec
         if (!read_file(path, bytes)) continue;
         if (hex_hash(bytes) != e.hash) {
             report(DiagSeverity::Warning, "'" + path
-                                              + "' was edited after FTLC wrote it, so it is kept, though no plugin writes "
+                                              + "' was edited after mcxx wrote it, so it is kept, though no plugin writes "
                                                 "it now");
             continue;
         }
         if (unlink(path.c_str()) != 0) {
             report(DiagSeverity::Warning, "cannot remove '" + path + "', which no plugin writes now: "
-                                              + std::strerror(errno) + " (still listed: the next build tries again)");
+                                              + std::strerror(Sys::error()) + " (still listed: the next build tries again)");
             now.push_back(e);
             continue;
         }
@@ -233,3 +228,5 @@ void write_outputs(const String& dir, const Vec<Emitted>& files, bool trace, Vec
 }
 
 }
+
+}  // extern "C++"

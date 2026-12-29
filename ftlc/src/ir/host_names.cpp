@@ -1,8 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/builder.h"
-#include "ir/lower.h"
+module ftlc.front;
+
+import std.compat;
+
+#if !defined(FTL_OS_LINUX)
+
+extern "C++" {
 
 namespace Ftl::IR {
 
@@ -45,7 +50,7 @@ void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(cons
             if (any_of(f->ty->params, code))
                 fatal(
                     f->loc,
-                    "'{}' is named to the host: a function pointer of FTLC's is no address the host can call: "
+                    "'{}' is named to the host: a function pointer of mcxx's is no address the host can call: "
                     "declare the parameter void* and pass the address the system finds for a function with "
                     "export_name ({})",
                     irf->name, arch_info.arch == Arch::A64 ? "dlsym" : "GetProcAddress");
@@ -66,3 +71,7 @@ void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(cons
 }
 
 }
+
+}  // extern "C++"
+
+#endif

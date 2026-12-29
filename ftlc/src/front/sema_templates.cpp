@@ -1,12 +1,15 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
-#include "support/hash.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
-static usize skip_group(const Vec<Token>& toks, usize k) {
+usize skip_group(const Vec<Token>& toks, usize k) {
     Tok t = toks[k].kind;
     if (opens(t)) {
         usize c = bracket_close(toks.data(), toks.size(), k);
@@ -131,7 +134,7 @@ template <class F> static usize signature_tokens(const Vec<Token>& toks, usize k
     return ps.size();
 }
 
-static usize tparam_index(const TemplateDef* t, u32 sym) {
+usize tparam_index(const TemplateDef* t, u32 sym) {
     if (t)
         for (usize i = 0; i < t->params.size(); ++i)
             if (t->params[i].sym == sym) return i;
@@ -174,32 +177,6 @@ static u32 instance_name(const TemplateDef* td, const String& key) {
     else name += key;
     name += '>';
     return interner().intern(name);
-}
-
-namespace {
-
-template <class C, class Of> void Parser::declare_all(const C& names, Of of) {
-    if (names.empty()) return;
-    u32 d = depth();
-    bool plain = d > 0 && d != cond_body_depth_ && !force_global_ && !lazy_decl_sym_ && !anon_decl_name_;
-    Entry e{EntryKind::Type, d, nullptr, 0, in_runtime(), cur_ns_, class_body_depth_ > 0, in_user_std_};
-    Vec<u32>& scope = scopes_.v[d];
-    for (const auto& n : names) {
-        auto [sym, kind, p, value] = of(n);
-        if (plain && sym < table_.size() && !(sym < decl_pending_.size() && (decl_pending_[sym] & 1))) [[likely]] {
-            Vec<Entry>& stack = table_[sym];
-            if (stack.empty() || stack.back().depth != d) [[likely]] {
-                e.kind = kind, e.p = p, e.value = value;
-                stack.push_back(e);
-                scope.push_back(sym);
-                if (sym < lk_memo_.size()) lk_memo_[sym].ns = UINT32_MAX;
-                if (kind == EntryKind::Template) note_overload_decl(sym);
-                continue;
-            }
-        }
-        declare(sym, kind, p, value, {});
-    }
-    tok_lookup_.at = SIZE_MAX;
 }
 
 void Parser::bind_template_param(u32 sym, const TArg& a) {
@@ -315,7 +292,8 @@ bool Parser::lt_compares(usize k, const TemplateDef* td) {
         for (const TParamDef& p : td->params)
             if (p.sym == sym) return !p.is_type && !p.is_template;
     const Entry* e = lookup(sym);
-    return e && (e->kind == EntryKind::Var || e->kind == EntryKind::EnumConst) && !concept_defs_.contains(sym);
+    return e && (e->kind == EntryKind::Var || e->kind == EntryKind::EnumConst)
+        && !(concept_defs_.contains(sym) && concept_named(sym, k - 1));
 }
 
 void Parser::skip_template_arg(const TemplateDef* td) {
@@ -438,8 +416,9 @@ TemplateDef* Parser::parse_template_header() {
                     : toks_[j].kind == Tok::Shr ? -2 : 0;
                 n += (d == 1 && toks_[j].kind == Tok::Comma) || (j == c + 2 && toks_[j].kind != Tok::Gt);
             }
-            if (const ConceptDef* cd = constraint_concept_at(p.constraint_pos, c); cd && n > cd->td->params.size()
-                && none_of(cd->td->params, &TParamDef::is_pack))
+            const ConceptDef* cd = constraint_concept_at(p.constraint_pos, c);
+            if (!cd) check_hidden_concept(toks_[c].sym, toks_[c].loc());
+            if (cd && n > cd->td->params.size() && none_of(cd->td->params, &TParamDef::is_pack))
                 fatal(toks_[c].loc(), "wrong number of template arguments (%zu, should be %zu)", n, cd->td->params.size());
             p.is_type = true;
             if (accept(Tok::Ellipsis)) p.is_pack = pack_types_ = true;
@@ -2059,6 +2038,7 @@ TemplateDef* Parser::var_template_spec(TemplateDef* td) {
         td->is_var = true;
         td->name = primary->name;
         td->args_pos = k + 1;
+        check_exported_partial(toks_[k].loc());
         if (!(tu_main_lines_ && any_of(primary->partials, [&](TemplateDef* p) {
                 return p->pos < tu_start_ && p->params.size() == td->params.size() && same_args_tokens(p, td);
             })))
@@ -2154,7 +2134,7 @@ void Parser::template_decl(TemplateDef* pre) {
         td->name = csym;
         cd->expr_pos = pos_;
         cd->ns = cur_ns_;
-        cd->unit = u32(tu_count_);
+        concept_made(cd, toks_[pos_ - 2].loc());
         if (auto it = in_runtime() ? concept_defs_.end() : concept_defs_.find(csym); it != concept_defs_.end())
             for (const ConceptDef* c = it->second; c; c = c->other)
                 if (c->ns == cur_ns_ && c->unit == cd->unit && c->expr_pos >= user_start_
@@ -2399,6 +2379,7 @@ void Parser::template_decl(TemplateDef* pre) {
                     if (!accept(Tok::Semi)) skip_class_def(td);
                     return;
                 }
+        check_exported_partial(toks_[td->args_pos - 1].loc());
         TemplateDef** declared = nullptr;
         for (TemplateDef*& p : primary->partials)
             if (!p->body_pos && p->params.size() == td->params.size() && (same_args_tokens(p, td) || same_args_types(primary, p, td)))
@@ -2456,6 +2437,7 @@ void Parser::template_decl(TemplateDef* pre) {
                 error(toks_[name_at].loc(), "redefinition of '{}'", interner().name(td->name));
                 return;
             }
+            check_export_redeclaration(old, td->name, toks_[name_at].loc());
             if (fwd) inherit_template_defaults(old->params, td->params);
             if (!fwd) define_forward_template(old, td->params, td->pos);
             return;
@@ -2468,7 +2450,7 @@ void Parser::template_decl(TemplateDef* pre) {
     if (member_var_template_def(td)) return;
     if (var_template_decl(td)) {
         if (lx_.sections && !in_runtime() && attrs_in(td->pos, SIZE_MAX).section)
-            fatal(loc, "a section attribute on a variable template is not supported by FTLC yet");
+            fatal(loc, "a section attribute on a variable template is not supported by mcxx yet");
         if (TemplateDef* old = extern_var_template(td)) {
             old->pos = td->pos, old->var_init = td->var_init, old->params = td->params;
             return;
@@ -2923,6 +2905,7 @@ void Parser::template_decl(TemplateDef* pre) {
                 }
         if (!td->fwd_decl) {
             if (TemplateDef* f = decl_of(t, UINT32_MAX)) {
+                check_export_redeclaration(f, name, toks_[td->pos].loc());
                 f->def = td;
                 return;
             }
@@ -2990,6 +2973,18 @@ TemplateDef* Parser::extern_var_template(const TemplateDef* td) const {
     return declared_extern(old) ? old : nullptr;
 }
 
+// Whether a template has internal linkage: a `static` member, or `static` among its own specifiers.
+bool Parser::internal_template(const TemplateDef* td) const {
+    if (td->is_static) return !td->owner;
+    if (td->owner || td->pos >= toks_.size()) return false;
+    for (usize k = td->pos; k < toks_.size(); ++k) {
+        Tok t = toks_[k].kind;
+        if (t == Tok::KwStatic) return true;
+        if (t == Tok::LParen || t == Tok::LBrace || t == Tok::Semi || t == Tok::Assign || t == Tok::Eof) break;
+    }
+    return false;
+}
+
 bool Parser::earlier_unit_template(const TemplateDef* td) const {
     if (!tu_main_lines_ || depth() != 0 || class_body_depth_ != 0) return false;
     const Entry* e = lookup(td->name);
@@ -3040,6 +3035,7 @@ void Parser::type_key_to(Type* t, String& k) {
     }
     if (const EnumDef* d = t->is_enum ? enum_def(t) : nullptr; d && !d->key.empty()) {
         k += d->key;
+        if (u32 m = private_owner(t)) k += "@m", k += std::to_string(m);
         return;
     }
     switch (t->vkind()) {
@@ -3088,9 +3084,13 @@ void Parser::type_key_to(Type* t, String& k) {
                     sd->key_name = sd->name, sd->key_ns = sd->ns;
                 }
                 k += sd->key_text;
+                if (u32 m = private_owner(t)) k += "@m", k += std::to_string(m);
             }
             static const u32 anon_sym = interner().intern("__anon_struct");
-            if (t->sd->name == anon_sym) append_key_id(k, t->sd);
+            // A typedef names it as a tag would: units may each have their own definition of one name, and a call
+            // through a pointer must still reach a function of another unit.
+            if (t->sd->name == anon_sym && t->sd->c_typedef) k += ':', k += interner().name(t->sd->c_typedef);
+            else if (t->sd->name == anon_sym) append_key_id(k, t->sd);
             return;
         case TypeKind::String: k += "string"; return;
         case TypeKind::Long:
@@ -4412,6 +4412,7 @@ Type* Parser::ctad_aggregate(TemplateDef* td, Vec<Expr*>& args_in, const CtadFix
 }
 
 Type* Parser::guide_type(TemplateDef* g, const Vec<TArg>& bound, bool params) {
+    InModule context(*this, g->pos, g->runtime);  // [basic.lookup]: the names where it was declared
     SavedState st = enter_template(g->ns);
     if (g->owner) enter_class_scope(g->owner), push_scope();
     bind_params(g->params, bound);
@@ -4926,6 +4927,7 @@ Vec<TArg> Parser::template_args(TemplateDef* td, Vec<TArg> given, usize upto) {
             StringView n = interner().name(td->name);
             fatal(peek().loc(), "too few template arguments for '{}'", n);
         }
+        InModule context(*this, p.dflt_pos, td->runtime);  // [basic.lookup]: the names where it was defined
         SavedState st = save();
         split_pos_ = SIZE_MAX;
         push_scope();
@@ -5018,6 +5020,7 @@ bool Parser::lib_instance_waits(const TemplateDef* td, const Vec<TArg>& args) co
 }
 
 Type* Parser::instantiate_class(TemplateDef* td, Vec<TArg> args) {
+    InModule context(*this, td->pos, td->runtime);
     if (tree_mode_ && (td->ttp_index >= 0 || any_of(args, [](const TArg& a) {
                            return is_dependent(a.ty) || (!a.ty && !a.tt() && a.vph) || (a.tt() && a.tt()->ttp_index >= 0);
                        }))) [[unlikely]]
@@ -5309,6 +5312,7 @@ bool Parser::grows_instance(TemplateDef* td, const Vec<TArg>& args) {
 }
 
 Type* Parser::instantiate_alias(TemplateDef* td, Vec<TArg> args) {
+    InModule context(*this, td->pos, td->runtime);
     if (stack_low()) stack_overflow(nesting_loc());
     if (sfinae_) {
         if (!softly([&] { return args = template_args(td, std::move(args)), true; })) {
@@ -6063,6 +6067,8 @@ int Parser::lazy_mark(TemplateDef* td) {
 }
 
 void Parser::instance_body(TemplateDef* td, TemplateDef* ps, Type* st) {
+    // [basic.lookup]: the names where it was defined, also when the class is completed after it was named.
+    InModule context(*this, (ps ? ps : td)->pos, td->runtime);
     StructDef* sd = st->sd;
     SavedState s = enter_template(td->ns);
     cur_class_ = nullptr;
@@ -6347,6 +6353,7 @@ bool Parser::names_incomplete(const Vec<TArg>& args) {
 
 Func* Parser::instantiate_func(TemplateDef* td, const Vec<TArg>& args) {
     if (args.size() > td->params.size()) return nullptr;
+    InModule context(*this, td->pos, td->runtime);
     InstHit& hit = inst_hit(func_hits_, inst_hash(td, args));
     if (hit.td == td && same_inst_args(hit.args, args)) return hit.f;
     StringView kv = targ_key_view(args);
@@ -6779,6 +6786,7 @@ void Parser::signature_pattern(TemplateDef* td) {
 }
 
 void Parser::build_pattern(TemplateDef* td) {
+    InModule context(*this, td->pos, td->runtime);
     SavedState s = save();
     split_pos_ = SIZE_MAX;
     push_floor_scope();
@@ -7395,16 +7403,17 @@ void Parser::add_concept(u32 sym, ConceptDef* cd) {
     u32 n = ns_effective(cd->ns);
     ConceptDef** link = &cd->other;
     for (ConceptDef* c = it->second; c; c = c->other)
-        if (ns_effective(c->ns) != n) *link = c, link = &c->other;
+        if (c->local || cd->local || ns_effective(c->ns) != n) *link = c, link = &c->other;
     *link = nullptr;
     it->second = cd;
 }
 
-ConceptDef* Parser::concept_named(u32 sym, usize k) const {
+ConceptDef* Parser::concept_named(u32 sym, usize k) {
     auto it = concept_defs_.find(sym);
     if (it == concept_defs_.end()) return nullptr;
     ConceptDef* cd = it->second;
-    if (!cd->other) [[likely]]
+    while (cd && !concept_visible(cd, k)) cd = cd->other;
+    if (!cd || !cd->other) [[likely]]
         return cd;
     usize s = k;
     auto ident = [&](usize i, u32 sym) { return toks_[i].kind == Tok::Ident && toks_[i].sym == sym; };
@@ -7432,13 +7441,13 @@ ConceptDef* Parser::concept_named(u32 sym, usize k) const {
     }
     if (q >= 0) {
         for (ConceptDef* c = cd; c; c = c->other)
-            if (ns_effective(c->ns) == ns_effective(u32(q))) return c;
+            if (ns_effective(c->ns) == ns_effective(u32(q)) && concept_visible(c, k)) return c;
         return cd;
     }
     ConceptDef* best = cd;
     int rank = INT32_MAX;
     for (ConceptDef* c = cd; c; c = c->other)
-        if (int r = ns_rank(c->ns); r >= 0 && r < rank) best = c, rank = r;
+        if (int r = ns_rank(c->ns); r >= 0 && r < rank && concept_visible(c, k)) best = c, rank = r;
     return best;
 }
 
@@ -7636,6 +7645,7 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
     ConceptDef* post = nullptr;
     Type* tag = nullptr;
     if (lib_redirects_) [[unlikely]] post = concept_redirect(td, cd, args, tag);
+    InModule context(*this, cd->expr_pos, td->runtime);  // [basic.lookup]: the names where it was defined
     u8& slot = c->second;
     bool r = softly([&] {
         push_floor_scope();
@@ -7674,7 +7684,7 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
 bool Parser::concept_id_at(usize k) {
     usize start = k;
     while (peek(k).kind == Tok::Ident && peek(k + 1).kind == Tok::ColonColon) k += 2;
-    if (peek(k).kind != Tok::Ident || !is_concept_sym(peek(k).sym)) return false;
+    if (peek(k).kind != Tok::Ident || !is_concept_sym(peek(k).sym) || !concept_named(peek(k).sym, pos_ + k)) return false;
     if (usize len; k >= start + 2) {
         if (const Entry* e = k == start + 2 ? lookup(peek(start).sym) : nullptr; e && e->kind == EntryKind::Type)
             return false;
@@ -7717,6 +7727,7 @@ bool Parser::type_constraint(TArg first) {
     if (ranges_sym) sym = ranges_sym;
     Vec<TArg> args{first};
     ConceptDef* cd = concept_named(sym, pos_ - 1);
+    if (!cd) check_hidden_concept(sym, toks_[pos_ - 1].loc());
     if (is(Tok::Lt)) {
         Vec<TArg> all = parse_template_arg_list(cd ? cd->td : nullptr, nullptr, &first);
         if (cd) args = std::move(all);
@@ -8399,6 +8410,7 @@ bool Parser::check_constraints_impl(TemplateDef* td, const Vec<TArg>& args, Dedu
             replay(m);
             return m.ok;
         }
+    InModule context(*this, td->pos, td->runtime);  // [basic.lookup]: the names where it was defined
     u32 access_before = access_asked_;
     int diags_before = diag_errors() + diag_warnings();
     Func* fn = fn_;
@@ -9257,6 +9269,7 @@ bool Parser::attach_out_of_line(Func* f) {
             continue;
         usize start = 0, q = decl_qual_at(m->pos, td->name, &start);
         if (!q || !static_def_for(m, inst)) continue;
+        InModule context(*this, m->pos, f->runtime);  // [basic.lookup]: the names where the definition is
         SavedState s = save();
         split_pos_ = SIZE_MAX;
         push_floor_scope();
@@ -9359,6 +9372,7 @@ bool Parser::attach_nested_out_of_line(Func* f, Type* inst, const Vec<u32>& path
         usize j = angle_end(e + 2) + 1;
         for (u32 n : path) j = j && toks_[j].sym == n && toks_[j + 1].kind == Tok::ColonColon ? j + 2 : 0;
         if (!j) continue;
+        InModule context(*this, m->pos, f->runtime);  // [basic.lookup]: the names where the definition is
         SavedState s = save();
         split_pos_ = SIZE_MAX;
         push_floor_scope();
@@ -9690,6 +9704,7 @@ void Parser::parse_lazy_body(Func* f) {
             decl_only_members_.push_back(f);
         return;
     }
+    InModule context(*this, f->lazy ? f->lazy->pos : 0, f->runtime);
     if (!lazy_insts_.empty() || !nested_pending_.empty()) {
         complete_grown(f->ty->base);
         for (Type* p : f->ty->params) complete_grown(p);
@@ -11642,7 +11657,7 @@ Expr* Parser::parse_synthetic(Vec<Token>& tk, bool comma_expr) {
     usize origin = user_tok_pos(), start = push_synthetic(tk), saved = exchange(pos_, start);
     Pair<usize, usize> sv_synth = exchange(synth_, {start, origin});
     Expr* e = comma_expr ? expression() : cxx() && is(Tok::LBrace) ? initializer() : assignment();
-    if (!is(Tok::Eof)) fatal(peek().loc(), "this pack expansion is not supported by FTLC yet");
+    if (!is(Tok::Eof)) fatal(peek().loc(), "this pack expansion is not supported by mcxx yet");
     pos_ = saved;
     synth_ = sv_synth;
     drop_synthetic(start, tk.size() + 1);
@@ -11916,4 +11931,5 @@ void Parser::check_declared_slow(u32 sym, const Entry* e, SrcLoc loc) {
 }
 
 }
-}
+
+}  // extern "C++"

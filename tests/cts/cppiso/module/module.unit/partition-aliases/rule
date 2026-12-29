@@ -1,0 +1,2 @@
+A declaration in a partition is a name of its own, whatever entity it denotes: an alias of an imported one, a
+using-declaration of one, or an enumerator of an unnamed enumeration.

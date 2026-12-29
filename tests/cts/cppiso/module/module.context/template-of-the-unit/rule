@@ -1,0 +1,2 @@
+A template of the current unit that a library template instantiates sees the current unit's names, not those of the
+module unit that first imported the library.

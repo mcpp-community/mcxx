@@ -37,7 +37,10 @@ class unique_ptr<T, default_delete<T>> {
   template <class U> requires(is_convertible_v<U*, T*> && (!(__ftl_own_dd<T> || __ftl_own_dd<U>)
                                                            || is_convertible_v<default_delete<U>, default_delete<T>>))
   unique_ptr(unique_ptr<U>&& o) noexcept : __p(o.__p) { o.__p = nullptr; }
-  ~unique_ptr() { if constexpr (__ftl_own_dd<T>) { if (__p) default_delete<T>()(__p); } else delete __p; }
+  // Deleting goes through one function that only ever sees a non-null pointer. When T owns unique_ptr<T>
+  // members, the recursion then runs through it, and each child is tested for null before the call.
+  static void __destroy(T* p) noexcept { if constexpr (__ftl_own_dd<T>) default_delete<T>()(p); else delete p; }
+  ~unique_ptr() { if (__p) __destroy(__p); }
   unique_ptr& operator=(unique_ptr&& o) noexcept {
     reset(o.release());
     return *this;
@@ -47,7 +50,7 @@ class unique_ptr<T, default_delete<T>> {
   T* get() const { return __p; }
   T* release() { T* q = __p; __p = nullptr; return q; }
   void reset(T* q = nullptr) { T* old = __p; __p = q;
-    if constexpr (__ftl_own_dd<T>) { if (old) default_delete<T>()(old); } else delete old;
+    if (old) __destroy(old);
   }
   explicit operator bool() const { return __p != nullptr; }
   bool operator==(const unique_ptr& o) const { return __p == o.__p; }

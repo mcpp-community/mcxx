@@ -481,6 +481,24 @@ int mknodat(int dir, const char* path, unsigned mode, unsigned long dev) {
   return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_mknodat, dir, (long)path, (long)mode, (long)dev));
 }
 int mknod(const char* path, unsigned mode, unsigned long dev) { return mknodat(-100, path, mode, dev); }
+#if !defined(__ftl_host_os__)
+int mount(const char* source, const char* target, const char* type, unsigned long flags, const void* data) {
+  return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_mount, (long)source, (long)target, (long)type, (long)flags, (long)data));
+}
+int umount2(const char* target, int flags) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_umount2, (long)target, flags)); }
+int umount(const char* target) { return umount2(target, 0); }
+int unshare(int flags) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_unshare, flags)); }
+int setns(int fd, int type) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_setns, fd, type)); }
+int reboot(int how) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_reboot, 0xfee1deadL, 672274793L, how, 0L)); }
+long process_vm_readv(int pid, const struct iovec* local, unsigned long nlocal, const struct iovec* remote,
+                      unsigned long nremote, unsigned long flags) {
+  return __ftl_sysret(__builtin_syscall(__FTL_NR_process_vm_readv, pid, (long)local, (long)nlocal, (long)remote, (long)nremote, (long)flags));
+}
+long process_vm_writev(int pid, const struct iovec* local, unsigned long nlocal, const struct iovec* remote,
+                       unsigned long nremote, unsigned long flags) {
+  return __ftl_sysret(__builtin_syscall(__FTL_NR_process_vm_writev, pid, (long)local, (long)nlocal, (long)remote, (long)nremote, (long)flags));
+}
+#endif
 int rmdir(const char* path) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_unlinkat, -100L, (long)path, 0x200)); }
 int unlink(const char* path) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_unlinkat, -100L, (long)path, 0)); }
 static int __ftl_shm_path(const char* name, char* path) {
@@ -827,6 +845,12 @@ int select(int n, fd_set* r, fd_set* w, fd_set* e, struct timeval* tv) {
   long k = __builtin_syscall(__FTL_NR_pselect6, n, (long)r, (long)w, (long)e, (long)ts, 0L);
   tv->tv_sec = ts[0], tv->tv_usec = ts[1] / 1000;
   return (int)__ftl_sysret(k);
+}
+int pselect(int n, fd_set* r, fd_set* w, fd_set* e, const struct timespec* timeout, const sigset_t* sigmask) {
+  struct timespec ts;
+  if (timeout) ts = *timeout;
+  const void* mask[2] = {sigmask, (const void*)8};  // the system call takes the mask and its size together
+  return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_pselect6, n, (long)r, (long)w, (long)e, timeout ? (long)&ts : 0L, (long)mask));
 }
 int pidfd_open(int pid, unsigned flags) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_pidfd_open, pid, flags)); }
 int prlimit(int pid, int resource, const struct rlimit* limit, struct rlimit* old) {

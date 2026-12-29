@@ -1,11 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/cfg.h"
-#include "ir/facts.h"
-#include "ir/passes.h"
-#include "ir/util.h"
-#include "ir/x86_vops.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 bool never_returns(const Function* callee) {
@@ -26,8 +26,6 @@ bool never_returns(const Function* callee) {
 static bool is_exit_call(const Function* g) {
     return g->is_runtime && (g->name == "exit" || g->name == "_exit" || g->name == "_Exit" || g->name == "quick_exit");
 }
-
-namespace {
 
 bool is_backend_builtin(const Function& f) {
     return f.params.size() == 3 && (f.name == "memset" || f.name == "memcpy" || f.name == "memmove");
@@ -913,8 +911,6 @@ class Inliner {
     static bool is_guard_safe(Op op) { return is_int_alu(op) || op == Op::Mul || op == Op::Select; }
 };
 
-}
-
 static bool one_value_case(const Function& f, const Inst* t, const Block* x, bool nonzero) {
     const SwitchCase* only = nullptr;
     for (auto [c, end] = switch_cases(f, t); c != end; ++c)
@@ -1514,14 +1510,12 @@ static u64 loop_bound_params(const Function& f) {
     return out;
 }
 
-namespace {
 bool inline_notes_on = false;
 Mutex inline_notes_mu;
 Vec<InlineNote> inline_notes;
 bool target_mismatch(const Function& g, const Function& f) {
     if (!g.raises_isa) return false;
     return !f.raises_isa || !g.target_isa || !f.target_isa || (g.target_isa & ~f.target_isa) != 0;
-}
 }
 void collect_inline_notes(bool on) { inline_notes_on = on; }
 Vec<InlineNote> take_inline_notes() {
@@ -2961,3 +2955,5 @@ void drop_uncalled_functions(Module& m, const Vec<Vec<Function*>>& callees, cons
 }
 
 }
+
+}  // extern "C++"

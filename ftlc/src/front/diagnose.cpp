@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -59,7 +63,6 @@ void Parser::install_diag_context() {
     };
 }
 
-namespace {
 bool is_instance(const Func* f) {
     if (f->runtime) return true;
     StringView n = interner().name(f->name);
@@ -99,7 +102,6 @@ String frame_name(const Func* f) {
         if (!cut || d == 0) s += c;
     }
     return s;
-}
 }
 
 static bool call_span(const Vec<Token>& t, usize lo, usize k, SrcLoc* at, u32* len, bool last_name = false) {
@@ -261,7 +263,6 @@ bool Parser::diag_backtrace(bool in_library, const char*) {
     return true;
 }
 
-static SrcLoc decl_loc(Func* f);
 
 static String bare_name(StringView s) {
     for (StringView pre : {StringView("const "), StringView("volatile ")})
@@ -392,7 +393,7 @@ String Parser::missing_member_type() {
 }
 
 String Parser::fn_call_address(const Type* t) {
-    return fmt_args("FTLC does not support the address of '{}::operator()': its std::function is built in "
+    return fmt_args("mcxx does not support the address of '{}::operator()': its std::function is built in "
                     "(call it, or wrap it in a lambda)", {Types::display(t)});
 }
 
@@ -527,7 +528,7 @@ void Parser::elem_copy_error(Type* cls) {
     fatal(at, "call to deleted {} of '{}'", u.construct ? "copy constructor" : "copy assignment operator", c);
 }
 
-static const char* std_header_of(StringView name, Suggester* all = nullptr) {
+const char* std_header_of(StringView name, Suggester* all) {
     //@names-reported
     static const char* const table[][2] = {
         {"vector", "vector"}, {"string", "string"}, {"to_string", "string"}, {"stoi", "string"}, {"stol", "string"},
@@ -773,3 +774,5 @@ void Parser::suggest_from(StringView name, const char* const* cands) {
 }
 
 }
+
+}  // extern "C++"

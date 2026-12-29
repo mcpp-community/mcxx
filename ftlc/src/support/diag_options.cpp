@@ -1,21 +1,22 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "support/diag_state.h"
+module;
+
+#include "support/diag_macros.def"
+
+module ftlc.base;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
-
-namespace {
 
 constexpr StringView warn_names[] = {
 #define FTL_WARN_NAME(id, name, groups) name,
     FTL_WARNINGS(FTL_WARN_NAME)
 #undef FTL_WARN_NAME
-};
-constexpr u16 warn_groups[] = {
-#define FTL_WARN_GROUPS(id, name, groups) groups,
-    FTL_WARNINGS(FTL_WARN_GROUPS)
-#undef FTL_WARN_GROUPS
 };
 const char* warn_name(int k) { return warn_names[k].data(); }
 
@@ -126,7 +127,6 @@ StringView warn_alias(StringView name, bool pragma = false) {
             if (name == a) return ftlc;
     return name;
 }
-}
 
 static void pragma_warns(StringView name, Vec<u8>& out) {
     name = warn_alias(name, true);
@@ -136,7 +136,6 @@ static void pragma_warns(StringView name, Vec<u8>& out) {
     if (name == "format=" || name == "format=1" || name == "format=2") out.push_back(u8(Warn::Format));
 }
 
-namespace {
 void pragma_ops(SrcLoc at, StringView text) {
     DiagState& d = diag_state();
     auto word = [&](StringView w) {
@@ -174,7 +173,6 @@ void pragma_ops(SrcLoc at, StringView text) {
         d.pragmas.push_back({at, PragmaSet, level, u16(warn_count + k)});
     }
 }
-}
 void diag_pragma(SrcLoc at, StringView text, u32 rank) {
     DiagState& d = diag_state();
     usize n = d.pragmas.size();
@@ -190,7 +188,6 @@ u64 diag_read_order(u32 line, u32 rank) {
     if (rank == ~u32{0}) rank = it == o->begin() ? 0 : it[-1].second;
     return u64{rank} << 32 | line;
 }
-namespace {
 u8 pragma_level(usize key, SrcLoc loc) {
     DiagState& d = diag_state();
     if (d.pragmas.empty() || loc.line == 0) return PragmaNone;
@@ -226,7 +223,6 @@ u8 pragma_level(const char* flag, SrcLoc loc) {
     for (usize k = 0; k < d.pragma_names.size(); ++k)
         if (d.pragma_names[k] == flag) return pragma_level(warn_count + k, loc);
     return PragmaNone;
-}
 }
 bool diag_pragma_ignores(Warn w, SrcLoc loc) { return pragma_level(w, loc) == PragmaIgnored; }
 bool diag_pragma_errors(Warn w, SrcLoc loc) { return pragma_level(w, loc) == PragmaError; }
@@ -317,7 +313,7 @@ int warn_permerror(Warn w) {
         if (d.werror_names[k].first == warn_name(int(w))) return d.werror_names[k].second ? 2 : 1;
     return 2;
 }
-static bool warning_is_error(const char* flag) {
+bool warning_is_error(const char* flag) {
     DiagState& d = diag_state();
     auto covers = [&](StringView entry) {
         if (entry == flag) return true;
@@ -335,3 +331,5 @@ void diag_set_no_warnings(bool on) { diag_state().warn_none = on; }
 bool diag_no_warnings() { return diag_state().warn_none; }
 
 }
+
+}  // extern "C++"

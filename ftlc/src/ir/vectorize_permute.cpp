@@ -1,12 +1,14 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/cfg.h"
-#include "ir/facts.h"
-#include "ir/lane_shuffle.h"
+module ftlc.ir;
+
+import std.compat;
+import :lane_shuffle;
+
+extern "C++" {
+
 #include "ir/loop_driver.h"
-#include "ir/passes.h"
-#include "ir/util.h"
 
 namespace Ftl::IR {
 namespace {
@@ -918,3 +920,5 @@ bool vectorize_permutations(Function& f) {
 }
 
 }
+
+}  // extern "C++"

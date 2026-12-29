@@ -1,10 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
-namespace {
 
 u8 Parser::contracts() const {
     if (!lex_options.contracts || !cxx() || in_runtime()) return 0;
@@ -369,4 +372,5 @@ void Parser::check_undefined_contracts() {
 }
 
 }
-}
+
+}  // extern "C++"

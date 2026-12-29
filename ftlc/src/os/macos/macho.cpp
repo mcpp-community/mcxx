@@ -1,15 +1,17 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "backend/backend.h"
-#include "support/parallel.h"
-#include "support/sha256.h"
+module ftlc.codegen;
+
+import std.compat;
+
+#if defined(FTL_OS_MACOS)
+
+extern "C++" {
 
 namespace Ftl::Backend {
 
 using namespace IR;
-
-namespace {
 
 constexpr u64 image_base = 0x100000000;
 constexpr u64 page = os_info.max_page;
@@ -134,8 +136,6 @@ String signature(StringView file, StringView ident, u64 text_size, Vec<Array<u8,
     return o;
 }
 
-}
-
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     usize text_off = (headers_size + img.code_align - 1) & ~usize(img.code_align - 1);
     u64 text_addr = image_base + text_off;
@@ -206,7 +206,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (m.globals[i].tls && glob_live[i]) {
             if (m.globals[i].align > 4096)
                 fatal(
-                    "thread-local '%s' is aligned to %u bytes: ftlc supports at most 4096", m.globals[i].name.c_str(),
+                    "thread-local '%s' is aligned to %u bytes: mcxx supports at most 4096", m.globals[i].name.c_str(),
                     m.globals[i].align
                 );
             tls_align = max(tls_align, m.globals[i].align);
@@ -488,3 +488,7 @@ StringView object_unit_section(StringView o) {
 }
 
 }
+
+}  // extern "C++"
+
+#endif

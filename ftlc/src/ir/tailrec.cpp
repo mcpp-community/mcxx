@@ -1,12 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-namespace {
 
 struct TailSite {
     Block* pred;
@@ -178,8 +179,6 @@ void rotate_loop(Function& f, Block* h) {
     number_blocks(f);
 }
 
-}
-
 bool eliminate_tail_recursion(Function& f) {
     Block* h = f.blocks[0];
     if (!h->preds.empty()) return false;
@@ -297,3 +296,5 @@ bool eliminate_tail_recursion(Function& f) {
 }
 
 }
+
+}  // extern "C++"

@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -21,8 +25,6 @@ bool Parser::is_cmath_name(StringView n) {
         if (n == x) return true;
     return false;
 }
-
-namespace {
 
 Type* Parser::own_fn_type(Func* f) {
     deduce_ret_now(f);
@@ -114,7 +116,7 @@ Expr* Parser::func_address(Func* f, SrcLoc loc) {
         return int_lit(-1, ptr(vt), loc);
     if (f->runtime && !in_runtime())
         if (StringView n = interner().name(f->name); n == "setjmp" || n == "sigsetjmp")
-            fatal(loc, "taking the address of '{}' (to call it through a pointer) is not supported by FTLC yet: call "
+            fatal(loc, "taking the address of '{}' (to call it through a pointer) is not supported by mcxx yet: call "
                        "it directly",
                   n);
     i64 id = func_id(f, vt);
@@ -395,17 +397,18 @@ Expr* Parser::member_pointer_at(SrcLoc loc) {
     Type* dcls = nullptr;
     if (is_ident(S_decltype) && peek(1).kind == Tok::LParen) {
         usize j = closer(pos_ + 1);
-        if (toks_[j].kind == Tok::Eof || toks_[j + 1].kind != Tok::ColonColon || toks_[j + 2].kind != Tok::Ident
-            || toks_[j + 3].kind == Tok::ColonColon)
+        if (toks_[j].kind == Tok::Eof || toks_[j + 1].kind != Tok::ColonColon || toks_[j + 2].kind != Tok::Ident)
             return nullptr;
+        usize last = j + 1;  // the `::` before the member; what is before it names the class
+        while (toks_[last + 2].kind == Tok::ColonColon && toks_[last + 3].kind == Tok::Ident) last += 2;
         Type* t;
         {
-            Override semi(toks_[j + 1].kind, Tok::Semi);
+            Override semi(toks_[last].kind, Tok::Semi);
             t = decl_spec().ty;
         }
-        if (pos_ != j + 1 || !t || !t->is_class()) return rewound(start);
+        if (pos_ != last || !t || !t->is_class()) return rewound(start);
         dcls = t;
-        pos_ = j;
+        pos_ = last - 1;
     }
     if (Expr* b = dcls ? nullptr : builtin_member_pointer()) return b;
     usize k = pos_ + 1;
@@ -721,7 +724,7 @@ Expr* Parser::apply_member_ptr(Expr* obj, bool via_ptr, Expr* pm, SrcLoc loc) {
     if (op->ty->is_class()) {
         Expr* c = user_conversion(op, ptr(mt->mem_of));
         if (!c) c = user_conversion(op, ptr(qual(mt->mem_of, Type::cv_const)));
-        if (!c) fatal(loc, "->* on a class object is not supported by FTLC yet");
+        if (!c) fatal(loc, "->* on a class object is not supported by mcxx yet");
         op = rvalue(c);
     }
     if (op->ty->kind != TypeKind::Ptr || !op->ty->base->is_class())
@@ -1007,7 +1010,7 @@ Expr* Parser::call_through_pointer(Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc
         for (Expr* x : args) {
             x = promote_vararg(decay(x));
             if (!x->ty->is_scalar())
-                fatal(x->loc, "FTLC does not support a struct, union, long double, complex or __int128 argument through a "
+                fatal(x->loc, "mcxx does not support a struct, union, long double, complex or __int128 argument through a "
                               "pointer to a function without a prototype");
             ps.push_back(x->ty->is_float() ? double_type : x->ty->is_ptr() ? ptr(void_type) : x->ty->size > 4 ? long_type : int_type);
             a.push_back(cast(x, ps.back()));
@@ -1584,10 +1587,10 @@ void Parser::warn_fp_casts() {
                 return func_ids_.contains(f) && (!f->cls || f->is_static) && sig_key(vt) != tk && !fp_served(vt, s.to);
             });
             if (g == at->second.end()) continue;
-            diag_note("FTLC calls through a pointer of another function type only when both signatures are scalar: "
+            diag_note("mcxx calls through a pointer of another function type only when both signatures are scalar: "
                       "at most six integer and eight floating-point arguments, not variadic");
             warning(Warn::FunctionPointerCast, s.loc,
-                    "a call through this pointer does not reach '{}' (or another function of type '{}') in FTLC and "
+                    "a call through this pointer does not reach '{}' (or another function of type '{}') in mcxx and "
                     "returns 0",
                     String(interner().name((*g)->name)), Types::display(s.from));
             continue;
@@ -1598,16 +1601,17 @@ void Parser::warn_fp_casts() {
                    return g.first->name == s.fn->name && sig_key(visible_func_type(g.first)) == tk;
                }))
             continue;
-        diag_note("FTLC calls through a pointer of another function type only when both signatures are scalar: "
+        diag_note("mcxx calls through a pointer of another function type only when both signatures are scalar: "
                   "at most six integer and eight floating-point arguments, not variadic");
         warning(Warn::FunctionPointerCast, s.loc,
-                "a call through this pointer does not reach '{}' in FTLC and returns 0",
+                "a call through this pointer does not reach '{}' in mcxx and returns 0",
                 String(interner().name(s.fn->name)));
     }
 }
 
 bool Parser::build_fn_dispatchers() {
     bool changed = build_callable_manager();
+    changed |= build_asm_code_of();
     auto bare = [&](Type* t) {
         Override c_enums(c_enum_keys_, true);
         String k = sig_key(t);
@@ -1615,7 +1619,8 @@ bool Parser::build_fn_dispatchers() {
             for (usize a; (a = k.find(cv)) != String::npos;) k.erase(a, std::strlen(cv));
         return k;
     };
-    UnorderedMap<String, Vec<String>> by_bare;
+    // Built anew each time, as the signatures grow; each function's own is made once.
+    UnorderedMap<StringView, Vec<const String*>> by_bare;
     UnorderedMap<Type*, String> vt_keys;
     auto vt_key = [&](Type* vt) -> const String& {
         auto [it, fresh] = vt_keys.try_emplace(vt);
@@ -1624,8 +1629,11 @@ bool Parser::build_fn_dispatchers() {
     };
     if (unit_langs_)
         for (auto& [k, fs] : addr_taken_)
-            if (auto f = find_if(fs, [](Func* f) { return !f->cls || f->is_static; }); f != fs.end())
-                by_bare[bare(visible_func_type(*f))].push_back(k);
+            if (auto f = find_if(fs, [](Func* f) { return !f->cls || f->is_static; }); f != fs.end()) {
+                auto& [type, sig] = bare_sigs_[*f];
+                if (type != (*f)->ty) sig = bare(visible_func_type(*f)), type = (*f)->ty;
+                by_bare[sig].push_back(&k);
+            }
     changed |= build_fp_wide();
     bool cands_checked = false;
     auto data_sigs = fp_to_data_ ? fp_cast_from_.find(String()) : fp_cast_from_.end();
@@ -1699,9 +1707,9 @@ bool Parser::build_fn_dispatchers() {
                 info.c_key = bare(&c_view);
             }
             if (auto it = by_bare.find(info.c_key); it != by_bare.end())
-                for (const String& k : it->second)
-                    if (k != sk)
-                        for (Func* f : addr_taken_[k])
+                for (const String* k : it->second)
+                    if (*k != sk)
+                        for (Func* f : addr_taken_[*k])
                             if (!contains(merged, f)) merged.push_back(f);
             if (!merged.empty())
                 for (Func* f : addr_taken_[sk])
@@ -1994,4 +2002,5 @@ bool Parser::build_fn_dispatchers() {
 }
 
 }
-}
+
+}  // extern "C++"

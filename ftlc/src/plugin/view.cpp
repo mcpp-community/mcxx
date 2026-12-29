@@ -1,11 +1,14 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
-#include "plugin/plugin.h"
+module ftlc.front;
+
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
 
 namespace Ftl {
-namespace {
 
 struct ViewMaker {
     Parser& p;
@@ -25,6 +28,7 @@ struct ViewMaker {
         if (diag_line_file(at.line, &file, &line)) {
             r.file = file ? StringView(file) : StringView();
             r.line = line;
+            if (file) Accel::position_used(file, line);  // a plugin may write it into the program
         } else {
             r.line = at.line;
         }
@@ -842,4 +846,5 @@ Unique<Plugin::Program> Parser::build_view() {
 }
 
 }
-}
+
+}  // extern "C++"

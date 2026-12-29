@@ -1,12 +1,12 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#pragma once
-#include <cerrno>
-#include <sys/stat.h>
+module ftlc.driver;
 
-#include "plugin/plugin.h"
-#include "support/common.h"
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
 
 namespace Ftl::Vscode {
 
@@ -125,11 +125,11 @@ inline bool emitted(const Plugin::Plugin& p) {
 
 [[gnu::noinline]] inline String package_json() {
     Writer w(2);
-    w.open('{').kv("name", "ftlc-plugins-syntax").kv("displayName", "FTLC tagged literals").kv("version", "0.1.0");
-    w.kv("publisher", "ftlc");
+    w.open('{').kv("name", "mcxx-plugins-syntax").kv("displayName", "mcxx tagged literals").kv("version", "0.1.0");
+    w.kv("publisher", "mcpp-community");
     w.kv(
         "description",
-        "Highlights FTLC template strings and tagged literals (sql`...`, re`...`) "
+        "Highlights mcxx template strings and tagged literals (sql`...`, re`...`) "
         "in C++ using VS Code's own grammars."
     );
     w.key("engines").open('{').kv("vscode", "^1.80.0").close('}');
@@ -158,15 +158,15 @@ inline void make_dir(const String& d) {
     for (usize i = 1; i <= d.size(); ++i) {
         if (i < d.size() && d[i] != '/') continue;
         String part = d.substr(0, i);
-        if (::mkdir(part.c_str(), 0777) != 0 && errno != EEXIST)
-            fatal("cannot create directory '{}': {}", part, std::strerror(errno));
+        if (::mkdir(part.c_str(), 0777) != 0 && Sys::error() != Sys::EExist)
+            fatal("cannot create directory '{}': {}", part, std::strerror(Sys::error()));
     }
 }
 
-[[noreturn]] inline void emit(String dir) {
+[[noreturn]] void emit(String dir) {
     while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
     if (dir.empty()) fatal("--emit-vscode=: no directory");
-    if (String old; read_regular_file(dir + "/package.json", old) && !old.contains("\"name\": \"ftlc-plugins-syntax\""))
+    if (String old; read_regular_file(dir + "/package.json", old) && !old.contains("\"name\": \"mcxx-plugins-syntax\""))
         fatal("--emit-vscode=: '{}/package.json' belongs to another project; name a new directory", dir);
     make_dir(dir + "/syntaxes");
     auto put = [&](const String& file, const String& bytes) {
@@ -188,3 +188,5 @@ inline void make_dir(const String& d) {
 }
 
 }
+
+}  // extern "C++"

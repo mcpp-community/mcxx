@@ -1,14 +1,14 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "support/hash.h"
+module ftlc.ir;
+
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
 
 namespace Ftl::IR {
-
-namespace {
 
 bool counted(const Function* f) {
     if (f->blocks.empty() || f->naked_asm) return false;
@@ -342,8 +342,6 @@ bool align(Function& f, const Recorded& r) {
     return true;
 }
 
-}
-
 void instrument_profile(Module& m, const String& path) {
     m.global_uses_ready = false;
     for (Function* f : m.funcs) f->lowered_scan = 0;
@@ -513,10 +511,12 @@ ProfileUse attach_profile(Module& m, const String& path) {
                 }
     }
     if (const char* e = std::getenv("FTLC_PGO_DEBUG"); e && *e)
-        std::fprintf(stderr, "ftlc: profile %s: %s: %u functions unchanged, %u changed, %u lost, %u new\n", path.c_str(),
+        std::fprintf(stderr, "mcxx: profile %s: %s: %u functions unchanged, %u changed, %u lost, %u new\n", path.c_str(),
                      use.state == ProfileUse::Absent ? "absent" : use.state == ProfileUse::Used ? "used" : "ignored",
                      use.exact, use.close, use.lost, use.fresh);
     return use;
 }
 
 }
+
+}  // extern "C++"

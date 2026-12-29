@@ -1,0 +1,95 @@
+# Apache License 2.0, see LICENSE-APACHE
+# Copyright (c) 2026 mcpp-community
+
+# Checks: LLVM and mcxx both build it, it emits what the merged upstream release emits, the
+# module tests pass, it reaches a fixed point on itself, every target still compiles, and it is not much slower.
+name: ci
+# A change to documentation alone is not checked: no test reads it.
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore: ['**.md', '.agents/**']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', '.agents/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      FLAGS: -std=c++23 -fmodules -O3 -Wall -Wextra -Wno-unused-parameter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install xlings
+        uses: openxlings/setup-xlings@cc88ad23fc3c620964a7219575528a8c83434e1f # v1
+      - name: Install mcpp
+        run: |
+          xlings install mcpp -y
+          test -x /usr/bin/time || sudo apt-get install -y time
+      - name: Includes left in module units
+        run: python3 tools/check_headers.py
+      - name: LLVM builds mcxx
+        run: |
+          MCPP_TOOLCHAIN=llvm@23.1.6 mcpp build --release
+          install -D "$(find target -type f -path '*/bin/mcxx' -not -path 'target/.build/*')" build/ci/seed
+      - name: An incremental build takes an edited prelude part
+        run: |
+          part=modules/opt/containers/chunk_index.cppm
+          echo 'inline constexpr int ftlc_rebuild_probe = 0;' >> $part
+          MCPP_TOOLCHAIN=llvm@23.1.6 mcpp build --release
+          git checkout -- $part
+          find target -name runtime_embed.cpp -exec grep -l ftlc_rebuild_probe {} + | grep -q .
+      - name: Upstream and this tree, built as releases are
+        run: |
+          python3 tools/perf.py build build/ci/upstream --seed build/ci/seed --upstream
+          python3 tools/perf.py build build/ci/mcxx --seed build/ci/seed
+      - name: Output identical to upstream
+        run: python3 tools/verify.py compare build/ci/upstream/ftlc build/ci/mcxx/mcxx
+      - name: Tests
+        run: |
+          # the Clang that mcpp used for the LLVM build
+          clang=$(grep -ohE '[^" ]+/bin/clang\+\+' $(find target -name compile_commands.json -not -path '*/.build-mcpp/*') | head -1)
+          "$clang" --version
+          tools/toolchain.py build/ci/mcxx/mcxx build/ci/toolchain
+          MCPP_TOOLCHAIN=llvm@23.1.6 MCPP_BIN_MCXX="$PWD/build/ci/mcxx/mcxx" FTLC_TEST_CLANG="$clang" \
+            FTLC_TEST_MCPP="path:$PWD/build/ci/toolchain" mcpp test --no-programs
+      - name: Self-host to a fixed point
+        run: tools/selfhost.sh build/ci/mcxx/mcxx
+      - name: Every target compiles
+        run: |
+          for target in a64-linux a64-macos wasm32-wasi wasm64-wasi x64-windows; do
+            arch=${target%%-*} os=${target#*-} gen=build/ci/gen/$target
+            defines="-DFTL_ARCH_${arch^^} -DFTL_OS_${os^^}"
+            build/ci/mcxx/mkembed ftlc/src "$gen" "$target"
+            build/ci/mcxx/mcxx $FLAGS -DFTLC_MKIMAGE $defines -Iftlc/src -I"$gen" $(tools/sources.sh lex) \
+              ftlc/src/tools/mkimage.cpp -o "build/ci/mkimage-$target"
+            "build/ci/mkimage-$target" "$gen/libimage.bin" "$gen/libimage_embed.cpp"
+            build/ci/mcxx/mcxx $FLAGS $defines -Iftlc/src -I"$gen" $(tools/sources.sh) "$gen/runtime_embed.cpp" \
+              "$gen/libimage_embed.cpp" -static -o "build/ci/cross-$target"
+          done
+      # A shared runner cannot resolve the 2% of the gates: this only catches large regressions (exit 2 is noise).
+      - name: Speed against upstream
+        run: |
+          grep . /sys/kernel/mm/transparent_hugepage/{enabled,defrag} && cat /proc/buddyinfo
+          rc=0
+          python3 tools/perf.py measure build/ci/upstream/ftlc build/ci/mcxx/mcxx --runs 5 --slack 0.13 || rc=$?
+          test "$rc" != 1
+          python3 tools/perf.py build-time build/ci/upstream build/ci/mcxx --seed build/ci/mcxx/mcxx --runs 5 --slack 0.05
+      # The times of a shared runner are only indicative: this fails when a build fails or two programs disagree.
+      - name: Benchmark programs
+        run: |
+          cat > build/ci/bench.json <<JSON
+          {"candidate": "mcxx", "idle_patience": 2,
+           "compilers": {"mcxx": {"cxx": "$PWD/build/ci/mcxx/mcxx"}, "upstream": {"cxx": "$PWD/build/ci/upstream/ftlc"}},
+           "mcpp": {"toolchains": {"mcxx": "path:$PWD/build/ci/toolchain"}}}
+          JSON
+          python3 tests/bench/run.py --config build/ci/bench.json --suites kernels,project --rounds 2 --out build/ci/bench
+          cat build/ci/bench/report.md >> "$GITHUB_STEP_SUMMARY"

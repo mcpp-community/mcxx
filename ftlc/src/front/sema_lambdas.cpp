@@ -1,10 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
-namespace {
 
 static bool owns_var(Func* f, Var* v) { return contains(f->locals, v); }
 static u8 lambda_ret_cv(const Type* r, bool trailing, u8 decl) {
@@ -53,7 +56,7 @@ void Parser::outer_auto_use(Var* v, SrcLoc loc) {
 
 Expr* Parser::use_var(Var* v, SrcLoc loc) {
     if (!asm_end_labels_.empty() && contains(asm_end_labels_, v))
-        fatal(loc, "file-scope asm: label '{}' marks the end of the data before it: not supported by FTLC yet",
+        fatal(loc, "file-scope asm: label '{}' marks the end of the data before it: not supported by mcxx yet",
               String(interner().name(v->name)));
     if (v->tls_dyn || v->tls_undef) {
         Func* lazy = tls_lazy_func(loc);
@@ -415,7 +418,7 @@ Expr* Parser::lambda_expr(SrcLoc loc) {
     if (deduce && fty->base != decltype_auto_ret_ && fty->base != auto_ref_ret_) fty->base = auto_ret_;
     for (Var* p : params)
         if (p->ty == auto_ret_ || p->ty->kind == TypeKind::Void)
-            fatal(p->loc.line ? p->loc : loc, "parameter '{}' of this generic lambda is not supported by FTLC yet",
+            fatal(p->loc.line ? p->loc : loc, "parameter '{}' of this generic lambda is not supported by mcxx yet",
                   String(interner().name(p->name)));
     last_ret_cv_ = lambda_ret_cv(fty->base, trailing_ret_, decl_cv);
     Func* f = make_method(st, S_operator_call, fty, params, false);
@@ -1565,4 +1568,5 @@ bool Parser::adl_finds_own(u32 name) {
     });
 }
 }
-}
+
+}  // extern "C++"

@@ -1,12 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/passes.h"
-#include "ir/util.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-
-namespace {
 
 bool exact_in_double(const Inst* i) {
     if (i->ty != Ty::I64) return true;
@@ -23,9 +24,8 @@ bool exact_in_double(const Inst* i) {
 }
 
 bool rounded_arith(Op op) {
-#define FTL_ROUNDED(b) (b(Op::FAdd) | b(Op::FSub) | b(Op::FMul) | b(Op::FDiv) | b(Op::FSqrt))
-    return op_in(op, FTL_ROUNDED(op_bit_lo), FTL_ROUNDED(op_bit_hi));
-#undef FTL_ROUNDED
+    static constexpr OpSet rounded_ops{Op::FAdd, Op::FSub, Op::FMul, Op::FDiv, Op::FSqrt};
+    return rounded_ops.has(op);
 }
 
 bool exact_const(const Inst* v) {
@@ -281,14 +281,10 @@ class Narrower {
     }
 };
 
-}
-
 bool narrow_float_candidate(const Inst* i) {
     if (i->ty != Ty::F64) return false;
-#define FTL_FLOATISH(b) \
-    (b(Op::FExt) | b(Op::FRound32) | b(Op::FNeg) | b(Op::FMin) | b(Op::FMax) | b(Op::FRound) | b(Op::Phi))
-    if (op_in(i->op, FTL_FLOATISH(op_bit_lo), FTL_FLOATISH(op_bit_hi))) return true;
-#undef FTL_FLOATISH
+    static constexpr OpSet floatish_ops{Op::FExt, Op::FRound32, Op::FNeg, Op::FMin, Op::FMax, Op::FRound, Op::Phi};
+    if (floatish_ops.has(i->op)) return true;
     switch (i->op) {
         case Op::Load: return i->mem == Ty::F32;
         case Op::Bitcast: return i->ops[0]->op == Op::And || i->ops[0]->op == Op::Or || i->ops[0]->op == Op::Xor;
@@ -375,3 +371,5 @@ bool narrow_floats(Function& f) {
 }
 
 }
+
+}  // extern "C++"

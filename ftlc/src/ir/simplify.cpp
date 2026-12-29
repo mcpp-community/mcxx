@@ -1,11 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/passes.h"
+module ftlc.ir;
 
-#include "ir/alias.h"
-#include "ir/cfg.h"
-#include "ir/util.h"
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 
@@ -499,24 +499,19 @@ static Inst* match_bswap(Inst* root) {
 }
 
 [[gnu::always_inline]] static inline bool no_simplify_rule(Op op) {
-#define FTL_NO_RULE(b) \
-    (b(Op::Const) | b(Op::FConst) | b(Op::Arg) | b(Op::Alloca) | b(Op::GlobalAddr) | b(Op::StrAddr) | \
-    b(Op::Load) | b(Op::Store) | b(Op::Copy) | b(Op::FFma) | \
-    b(Op::Call) | b(Op::Syscall) | b(Op::MemCopy) | b(Op::Splat) | b(Op::VSad) | b(Op::VPack) | b(Op::VLane) | \
-    b(Op::VOp) | b(Op::VToInt) | b(Op::VMem) | b(Op::VConst) | b(Op::GOp) | b(Op::Br) | b(Op::CondBr) | b(Op::Ret) | \
-    b(Op::Unreachable))
-    return op_in(op, FTL_NO_RULE(op_bit_lo), FTL_NO_RULE(op_bit_hi));
-#undef FTL_NO_RULE
+    static constexpr OpSet no_rule_ops{
+        Op::Const, Op::FConst, Op::Arg, Op::Alloca, Op::GlobalAddr, Op::StrAddr, Op::Load, Op::Store, Op::Copy,
+        Op::FFma, Op::Call, Op::Syscall, Op::MemCopy, Op::Splat, Op::VSad, Op::VPack, Op::VLane, Op::VOp,
+        Op::VToInt, Op::VMem, Op::VConst, Op::GOp, Op::Br, Op::CondBr, Op::Ret, Op::Unreachable};
+    return no_rule_ops.has(op);
 }
 
 [[gnu::always_inline]] static inline bool int_rule_op(Op op) {
-#define FTL_INT_RULE(b) \
-    (b(Op::Add) | b(Op::Sub) | b(Op::Mul) | b(Op::SDiv) | b(Op::UDiv) | b(Op::SRem) | b(Op::URem) | b(Op::And) | \
-    b(Op::Or) | b(Op::Xor) | b(Op::Shl) | b(Op::Sar) | b(Op::Shr) | b(Op::MulHS) | b(Op::MulHU) | b(Op::Rotl) | \
-    b(Op::Eq) | b(Op::Ne) | b(Op::Slt) | b(Op::Sle) | b(Op::Sgt) | b(Op::Sge) | b(Op::Ult) | b(Op::Ule) | \
-    b(Op::Ugt) | b(Op::Uge) | b(Op::SExt) | b(Op::ZExt) | b(Op::UIToF))
-    return op_in(op, FTL_INT_RULE(op_bit_lo), FTL_INT_RULE(op_bit_hi));
-#undef FTL_INT_RULE
+    static constexpr OpSet int_rule_ops{
+        Op::Add, Op::Sub, Op::Mul, Op::SDiv, Op::UDiv, Op::SRem, Op::URem, Op::And, Op::Or, Op::Xor, Op::Shl, Op::Sar,
+        Op::Shr, Op::MulHS, Op::MulHU, Op::Rotl, Op::Eq, Op::Ne, Op::Slt, Op::Sle, Op::Sgt, Op::Sge, Op::Ult, Op::Ule,
+        Op::Ugt, Op::Uge, Op::SExt, Op::ZExt, Op::UIToF};
+    return int_rule_ops.has(op);
 }
 
 [[gnu::always_inline]] static inline bool mul_of_add_const(const Inst* x) {
@@ -534,12 +529,10 @@ static Inst* match_bswap(Inst* root) {
 }
 
 [[gnu::always_inline]] static inline bool bounded_op(Op op) {
-#define FTL_BOUNDED(b) \
-    (b(Op::ZExt) | b(Op::ZExt8) | b(Op::ZExt16) | b(Op::Trunc) | b(Op::And) | b(Op::Shr) | b(Op::Popcnt) | \
-    b(Op::VToInt) | b(Op::UDiv) | b(Op::URem) | b(Op::Load) | b(Op::Eq) | b(Op::Ne) | b(Op::Slt) | b(Op::Sle) | \
-    b(Op::Sgt) | b(Op::Sge) | b(Op::Ult) | b(Op::Ule) | b(Op::Ugt) | b(Op::Uge))
-    return op_in(op, FTL_BOUNDED(op_bit_lo), FTL_BOUNDED(op_bit_hi));
-#undef FTL_BOUNDED
+    static constexpr OpSet bounded_ops{
+        Op::ZExt, Op::ZExt8, Op::ZExt16, Op::Trunc, Op::And, Op::Shr, Op::Popcnt, Op::VToInt, Op::UDiv, Op::URem,
+        Op::Load, Op::Eq, Op::Ne, Op::Slt, Op::Sle, Op::Sgt, Op::Sge, Op::Ult, Op::Ule, Op::Ugt, Op::Uge};
+    return bounded_ops.has(op);
 }
 
 static int known_range_compare(const Inst* i) {
@@ -690,12 +683,10 @@ bool fold_known_compares(Function& f) {
 }
 
 [[gnu::always_inline]] static inline bool fp_rule_op(Op op) {
-#define FTL_FP_RULE(b) \
-    (b(Op::FAdd) | b(Op::FSub) | b(Op::FMul) | b(Op::FDiv) | b(Op::FNeg) | b(Op::FEq) | b(Op::FNe) | \
-    b(Op::FLt) | b(Op::FLe) | b(Op::FGt) | b(Op::FGe) | b(Op::FRound32) | b(Op::FTrunc) | b(Op::FExt) | \
-    b(Op::FToSI) | b(Op::FRound) | b(Op::FSqrt) | b(Op::Bitcast))
-    return op_in(op, FTL_FP_RULE(op_bit_lo), FTL_FP_RULE(op_bit_hi));
-#undef FTL_FP_RULE
+    static constexpr OpSet fp_rule_ops{
+        Op::FAdd, Op::FSub, Op::FMul, Op::FDiv, Op::FNeg, Op::FEq, Op::FNe, Op::FLt, Op::FLe, Op::FGt, Op::FGe,
+        Op::FRound32, Op::FTrunc, Op::FExt, Op::FToSI, Op::FRound, Op::FSqrt, Op::Bitcast};
+    return fp_rule_ops.has(op);
 }
 
 static bool range_test(const Inst* v, bool negated, const Inst* want, const Inst*& x, u64& lo, u64& n) {
@@ -884,11 +875,9 @@ static BitField bit_field(Inst* v, Replacer& rep, const Block* at, usize p, int 
 }
 
 static bool may_reassemble(const Inst* i) {
-#define FTL_FIELD(b)                                                                                                   \
-    (b(Op::Trunc) | b(Op::ZExt) | b(Op::ZExt8) | b(Op::ZExt16) | b(Op::And) | b(Op::Shr) | b(Op::Shl) | b(Op::Bitcast) \
-     | b(Op::Or) | b(Op::Phi))
-    auto field = [](const Inst* v) { return op_in(v->op, FTL_FIELD(op_bit_lo), FTL_FIELD(op_bit_hi)); };
-#undef FTL_FIELD
+    static constexpr OpSet field_ops{
+        Op::Trunc, Op::ZExt, Op::ZExt8, Op::ZExt16, Op::And, Op::Shr, Op::Shl, Op::Bitcast, Op::Or, Op::Phi};
+    auto field = [](const Inst* v) { return field_ops.has(v->op); };
     return !i->ops[0]->is_const() && !i->ops[1]->is_const() && (field(i->ops[0]) || field(i->ops[1]));
 }
 
@@ -3153,3 +3142,5 @@ bool is_float_exact(const Inst* v, int depth) {
 }
 
 }
+
+}  // extern "C++"

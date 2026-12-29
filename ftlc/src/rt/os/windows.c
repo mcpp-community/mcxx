@@ -1920,7 +1920,7 @@ long __FTL_NR_poll(long fds, long n, long ms, long, long, long) {
   long ts[2] = {ms / 1000, ms % 1000 * 1000000};
   return __FTL_NR_ppoll(fds, n, ms < 0 ? 0 : (long)ts, 0, 0, 0);
 }
-long __FTL_NR_pselect6(long n, long r, long w, long e, long ts, long) {
+long __FTL_NR_pselect6(long n, long r, long w, long e, long ts, long arg) {
   struct pollfd p[1024];
   unsigned long* set[3] = {(unsigned long*)r, (unsigned long*)w, (unsigned long*)e};
   static const short bits[3] = {1, 4, 2};
@@ -1933,7 +1933,7 @@ long __FTL_NR_pselect6(long n, long r, long w, long e, long ts, long) {
     if (want && !__ftl_win_of(fd)) return -9;
     if (want) p[k++] = (struct pollfd){fd, want, 0};
   }
-  long start = __ftl_win_monotonic(), got = __FTL_NR_ppoll((long)p, k, ts, 0, 0, 0);
+  long start = __ftl_win_monotonic(), got = __FTL_NR_ppoll((long)p, k, ts, arg ? *(const long*)arg : 0, 0, 0);
   if (ts) {
     long left = ((long*)ts)[0] * 1000000000 + ((long*)ts)[1] - (__ftl_win_monotonic() - start);
     left = left > 0 ? left : 0, ((long*)ts)[0] = left / 1000000000, ((long*)ts)[1] = left % 1000000000;

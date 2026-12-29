@@ -1,38 +1,53 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include <pthread.h>
-#include <sched.h>
-#include <signal.h>
-#include <fcntl.h>
-#include <sys/mman.h>
-#if defined(__linux__)
-#include <sys/prctl.h>
+module;
+#include "support/sanity.h"
+// The build names the target it makes FTLC for: -DFTL_ARCH_<arch> -DFTL_OS_<os>.
+#if !(defined(FTL_ARCH_X64) || defined(FTL_ARCH_A64) || defined(FTL_ARCH_WASM32) || defined(FTL_ARCH_WASM64))
+#error "no target architecture: pass -DFTL_ARCH_X64 -DFTL_OS_LINUX, or those of another target"
+#elif !(defined(FTL_OS_LINUX) || defined(FTL_OS_MACOS) || defined(FTL_OS_WINDOWS) || defined(FTL_OS_WASI))
+#error "no target system: pass -DFTL_ARCH_X64 -DFTL_OS_LINUX, or those of another target"
 #endif
-#include <sys/resource.h>
-#include <sys/stat.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 
-#include <thread>
+#include <csetjmp>
+#include <setjmp.h>
 
-#include "support/common.h"
-#include "support/parallel.h"
+module ftlc.base;
+
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
 
 namespace Ftl {
 
 thread_local Arena thread_arena;
 Arena& arena() { return thread_arena; }
-namespace {
+// Where free memory is fragmented the compiler does without huge pages: faulting them in costs a short compile more
+// than they save. A compile that turns out large is faster with them, so they come back for one whose arenas pass
+// `large_arenas`, for as long as `spare` bytes of the free memory are in pieces a huge page can take.
+constexpr usize large_arenas = usize{128} << 20;
+constexpr u64 spare = u64{1} << 30;
+std::atomic<bool> huge_pages_withheld{false};
+std::atomic<usize> arenas_mapped{0};
+u64 free_large_memory();
+void review_huge_pages(usize len) {
+#if defined(__linux__)
+    if (!huge_pages_withheld || (arenas_mapped += len) <= large_arenas) return;
+    prctl(Sys::PrSetThpDisable, free_large_memory() < spare, 0, 0, 0);
+#endif
+}
 char* map_aligned_chunks(usize n) {
     constexpr usize size = arena_chunk_size;
     usize len = n * size;
-    void* m = mmap(nullptr, len + size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (m == MAP_FAILED) return nullptr;
+    void* m = mmap(nullptr, len + size, Sys::ProtRead | Sys::ProtWrite, Sys::MapPrivate | Sys::MapAnonymous, -1, 0);
+    if (m == Sys::MapFailed) return nullptr;
     uptr at = reinterpret_cast<uptr>(m), aligned = (at + size - 1) & ~(size - 1);
     if (aligned > at) munmap(m, aligned - at);
     munmap(reinterpret_cast<void*>(aligned + len), at + size - aligned);
-    madvise(reinterpret_cast<void*>(aligned), len, MADV_HUGEPAGE);
+    madvise(reinterpret_cast<void*>(aligned), len, Sys::MadvHugepage);
+    review_huge_pages(len);
     return reinterpret_cast<char*>(aligned);
 }
 void* map_chunk() {
@@ -64,7 +79,10 @@ struct ChunkPrefetch {
     bool started = false;
 };
 ChunkPrefetch& chunk_prefetch() {
-    static ChunkPrefetch* c = new ChunkPrefetch;
+    // Never destroyed: the thread that fills it runs until the program ends. Not `new`: where the allocator is the one
+    // below, it asks for a chunk, which asks here again, inside this initialization.
+    alignas(ChunkPrefetch) static unsigned char storage[sizeof(ChunkPrefetch)];
+    static ChunkPrefetch* c = ::new (static_cast<void*>(storage)) ChunkPrefetch;
     return *c;
 }
 int job_request = 0, job_count = 0;
@@ -82,9 +100,48 @@ void* chunk_prefetcher(void*) {
         c.ready.push_back(m);
     }
 }
-}
 
 void enable_arena_chunk_prefault() { prefetching = true; }
+void disable_huge_pages() {
+#if defined(__linux__)
+    huge_pages_withheld = true;
+    prctl(Sys::PrSetThpDisable, 1, 0, 0, 0);
+#endif
+}
+
+// The free memory in blocks of 2 MB or more. /proc/buddyinfo lists each zone's free blocks by order, a block being one
+// page << order. All of it, where that cannot be told.
+u64 free_large_memory() {
+    u64 free = ~u64{0};
+#if defined(__linux__)
+    std::FILE* f = std::fopen("/proc/buddyinfo", "r");
+    if (!f) return free;
+    const u64 page = u64(sysconf(Sys::ScPageSize));
+    free = 0;
+    for (char line[512]; std::fgets(line, sizeof line, f);) {
+        char* p = std::strstr(line, "zone");
+        if (!p) continue;
+        for (p += 4; *p == ' ';) ++p;
+        while (*p && *p != ' ') ++p;  // the zone's name
+        for (u64 block = page;; block *= 2) {
+            char* end = p;
+            u64 count = std::strtoull(p, &end, 10);
+            if (end == p) break;
+            if (block >= arena_chunk_size) free += count * block;
+            p = end;
+        }
+    }
+    std::fclose(f);
+#endif
+    return free;
+}
+bool huge_page_memory_is_scarce() {
+#if defined(__linux__)
+    return free_large_memory() < u64(sysconf(Sys::ScProcessorsOnline)) << 27;  // 128 MB per CPU
+#else
+    return false;
+#endif
+}
 
 void release_arena_chunk(void* m, usize size) {
     if (size == arena_chunk_size) {
@@ -117,7 +174,6 @@ void* new_arena_chunk(usize size) {
     return map_chunk();
 }
 
-namespace {
 struct Pool {
     std::condition_variable start, done;
     const Function<void()>* job = nullptr;
@@ -127,7 +183,15 @@ struct Pool {
     u32 placed = 0;
 };
 Pool& pool() {
-    static Pool* p = new Pool;
+    static Pool* p = [] {
+        Pool* made = new Pool;
+#if defined(__linux__) || defined(__APPLE__)
+        // A forked child has only the thread that forked: the pool there has no workers, though it counts them, and
+        // its lock may be held by one of them. It starts afresh.
+        pthread_atfork(nullptr, nullptr, [] { new (&pool()) Pool; });
+#endif
+        return made;
+    }();
     return *p;
 }
 thread_local u32 worker_placed = 0;
@@ -165,7 +229,7 @@ void* create_workers(void* n) {
         pthread_attr_t attr;
         pthread_attr_init(&attr);
         pthread_attr_setstacksize(&attr, worker_stack);
-        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setdetachstate(&attr, Sys::PthreadCreateDetached);
         pthread_t t;
         bool made = pthread_create(&t, &attr, pool_worker, nullptr) == 0;
         pthread_attr_destroy(&attr);
@@ -199,7 +263,6 @@ bool place_front_end(Pool& p) {
 #else
 bool place_front_end(Pool&) { return false; }
 #endif
-}
 
 void front_end_cache_group(bool on) {
     if (front_group != 2) front_group = on;
@@ -211,17 +274,6 @@ void front_end_cache_group(bool on) {
 }
 bool in_parallel_job() { return in_job; }
 thread_local jmp_buf* worker_fatal_jmp = nullptr;
-template <class F>
-static void catch_worker_fatal(F&& fn) {
-    if (worker_fatal_jmp) return fn();
-    jmp_buf here;
-    u32 n_undo = undo_log.n;
-    if (!setjmp(here)) {
-        worker_fatal_jmp = &here;
-        fn();
-    } else undo_log.replay(n_undo);
-    worker_fatal_jmp = nullptr;
-}
 void run_on_workers(usize extra, const Function<void()>& job) {
     if (in_job) return job();
     Pool& p = pool();
@@ -389,7 +441,7 @@ static int cgroup_cpus() {
 void set_jobs(int n) { job_request = std::clamp(n, 1, 256), job_count = 0; }
 static int address_space_jobs() {
     rlimit rl{};
-    if (getrlimit(RLIMIT_AS, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY) return 256;
+    if (getrlimit(Sys::RlimitAs, &rl) != 0 || rl.rlim_cur == Sys::RlimInfinity) return 256;
     return int(min<u64>(1 + rl.rlim_cur / 2 / worker_stack, 256));
 }
 int jobs() {
@@ -398,21 +450,23 @@ int jobs() {
         CpuMask m{};
         int cpus = 0, cores = 0;
         if (sched_getaffinity(0, sizeof m, reinterpret_cast<cpu_set_t*>(m.data())) == 0) {
-            int first = -1;
-            for (usize w = 0; w < m.size(); ++w) {
-                if (first < 0 && m[w]) first = int(w * 64) + std::countr_zero(m[w]);
-                cpus += std::popcount(m[w]);
-            }
-            char path[96], text[256] = {};
-            std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", first);
-            if (std::FILE* f = first >= 0 ? std::fopen(path, "r") : nullptr) {
-                if (!std::fgets(text, sizeof text, f)) text[0] = 0;
-                std::fclose(f);
-            }
-            int per_core = 0;
-            CpuMask s = cpu_list(text);
-            for (usize w = 0; w < m.size(); ++w) per_core += std::popcount(s[w] & m[w]);
-            cores = per_core > 1 ? (cpus + per_core - 1) / per_core : cpus;
+            // One job for each physical core allowed: count the CPUs that are the first of their siblings. Cores need
+            // not have the same number of threads.
+            for (usize w = 0; w < m.size(); ++w)
+                for (u64 bits = m[w]; bits; bits &= bits - 1) {
+                    int cpu = int(w * 64) + std::countr_zero(bits);
+                    ++cpus;
+                    char path[96], text[256] = {};
+                    std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", cpu);
+                    if (std::FILE* f = std::fopen(path, "r")) {
+                        if (!std::fgets(text, sizeof text, f)) text[0] = 0;
+                        std::fclose(f);
+                    }
+                    CpuMask s = cpu_list(text);
+                    usize low = 0;
+                    while (low < s.size() && !(s[low] & m[low])) ++low;
+                    cores += low == s.size() || int(low * 64) + std::countr_zero(s[low] & m[low]) == cpu;
+                }
         }
         if (cpus <= 0) cores = cpus = int(std::thread::hardware_concurrency());
         if (int q = cgroup_cpus(); q > 0 && (cpus <= 0 || q < cpus)) cpus = q, cores = min(cores, q);
@@ -501,15 +555,17 @@ Vec<u32> by_cost(Vec<u64>& c, u64& total) {
 }
 
 #if defined(__linux__)
-SmallPages::SmallPages(bool on) : on_(on && prctl(PR_GET_THP_DISABLE, 0, 0, 0, 0) == 0) {
-    if (on_) prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
+// Where the process as a whole goes without huge pages, review_huge_pages decides, and this leaves it alone.
+SmallPages::SmallPages(bool on)
+    : on_(on && !huge_pages_withheld && prctl(Sys::PrGetThpDisable, 0, 0, 0, 0) == 0) {
+    if (on_) prctl(Sys::PrSetThpDisable, 1, 0, 0, 0);
 }
 SmallPages::~SmallPages() {
-    if (on_) prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
+    if (on_) prctl(Sys::PrSetThpDisable, 0, 0, 0, 0);
 }
 void SmallPages::keep(void* p, usize bytes) const {
     uptr at = (reinterpret_cast<uptr>(p) + 4095) & ~uptr{4095};
-    if (on_ && bytes > 8192) madvise(reinterpret_cast<void*>(at), (bytes - 4096) & ~usize{4095}, MADV_NOHUGEPAGE);
+    if (on_ && bytes > 8192) madvise(reinterpret_cast<void*>(at), (bytes - 4096) & ~usize{4095}, Sys::MadvNoHugepage);
 }
 #else
 SmallPages::SmallPages(bool) : on_(false) {}
@@ -542,7 +598,6 @@ void stack_overflow(SrcLoc loc) {
     recover_jmp = nullptr;
     fatal(loc, "expressions or statements nested too deeply in this function (they exceed the compiler's stack)");
 }
-namespace {
 struct LargeStackCall {
     int (*fn)(void*);
     void* arg;
@@ -554,7 +609,6 @@ void* large_stack_entry(void* p) {
     set_stack_floor(c->bytes);
     c->result = c->fn(c->arg);
     return nullptr;
-}
 }
 void alternate_signal_stack() {
     stack_t ss{};
@@ -575,7 +629,7 @@ int run_with_large_stack(usize bytes, int (*fn)(void*), void* arg) {
     pthread_attr_destroy(&attr);
     if (!made) {
         rlimit rl{};
-        bool limited = getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY;
+        bool limited = getrlimit(Sys::RlimitStack, &rl) == 0 && rl.rlim_cur != Sys::RlimInfinity;
         set_stack_floor(limited ? usize(rl.rlim_cur) : usize{8} << 20);
         return fn(arg);
     }
@@ -584,8 +638,8 @@ int run_with_large_stack(usize bytes, int (*fn)(void*), void* arg) {
 }
 
 Interner global_interner;
-thread_local jmp_buf* trial_jmp = nullptr;
-thread_local TrialNames* trial_names = nullptr;
+constinit thread_local jmp_buf* trial_jmp = nullptr;
+constinit thread_local TrialNames* trial_names = nullptr;
 u32 Interner::add_trial(StringView s, u64 h) {
     TrialNames& t = *trial_names;
     for (usize k = t.names.size(); k-- > 0;)
@@ -626,8 +680,9 @@ void append_shown_name(String& out, StringView name) {
 }
 
 String* output_copy = nullptr;
+const Vec<u32>* string_order = nullptr;
 bool read_regular_file(const String& path, String& out, int open_flags, bool any_kind) {
-    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | open_flags);
+    int fd = ::open(path.c_str(), Sys::ORdOnly | Sys::OCloexec | open_flags);
     if (fd < 0) return false;
     bool ok = read_fd(fd, out, any_kind);
     ::close(fd);
@@ -636,7 +691,7 @@ bool read_regular_file(const String& path, String& out, int open_flags, bool any
 bool read_fd(int fd, String& out, bool any_kind) {
     struct stat st = {};
     bool ok = ::fstat(fd, &st) == 0 && (any_kind || S_ISREG(st.st_mode)) && !S_ISDIR(st.st_mode);
-    if (!ok && st.st_mode) errno = S_ISDIR(st.st_mode) ? EISDIR : EINVAL;
+    if (!ok && st.st_mode) Sys::error() = S_ISDIR(st.st_mode) ? Sys::EIsDir : Sys::EInval;
     out.clear();
     if (ok)
         out.resize_and_overwrite(S_ISREG(st.st_mode) ? usize(st.st_size) + 1 : 0, [](char*, usize m) { return m; });
@@ -646,7 +701,7 @@ bool read_fd(int fd, String& out, bool any_kind) {
         ssize_t k = ::read(fd, out.data() + n, out.size() - n);
         if (k > 0) n += usize(k);
         else if (k == 0) break;
-        else ok = errno == EINTR;
+        else ok = Sys::error() == Sys::EIntr;
     }
     out.resize(n);
     return ok;
@@ -656,15 +711,15 @@ int write_all(int fd, StringView bytes) {
     for (usize done = 0; done < bytes.size();) {
         ssize_t n = ::write(fd, bytes.data() + done, bytes.size() - done);
         if (n > 0) done += usize(n);
-        else if (n == 0) return ENOSPC;
-        else if (errno != EINTR) return errno;
+        else if (n == 0) return Sys::ENoSpc;
+        else if (Sys::error() != Sys::EIntr) return Sys::error();
     }
     return 0;
 }
 String temp_root() {
     const char* t = std::getenv("TMPDIR");
     struct stat st;
-    return t && *t && ::stat(t, &st) == 0 && S_ISDIR(st.st_mode) && ::access(t, W_OK | X_OK) == 0 ? String(t) : "/tmp";
+    return t && *t && ::stat(t, &st) == 0 && S_ISDIR(st.st_mode) && ::access(t, Sys::WOk | Sys::XOk) == 0 ? String(t) : "/tmp";
 }
 
 static int open_temp(const String& base, const char* tag, int mode, String& tmp) {
@@ -672,23 +727,23 @@ static int open_temp(const String& base, const char* tag, int mode, String& tmp)
         char name[48];
         std::snprintf(name, sizeof name, "%s.%d.%d", tag, int(::getpid()), n);
         tmp = base + name;
-        int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
-        if (fd >= 0 || errno != EEXIST || n == 99) return fd;
+        int fd = ::open(tmp.c_str(), Sys::OWrOnly | Sys::OCreat | Sys::OExcl | Sys::OCloexec, mode);
+        if (fd >= 0 || Sys::error() != Sys::EExist || n == 99) return fd;
     }
 }
 int write_file_atomically(const String& path, StringView bytes, bool make_dirs) {
     usize slash = path.rfind('/');
     String tmp, dir = path.substr(0, slash + 1);
     int fd = open_temp(dir, ".ftlc-tmp", 0666, tmp);
-    if (fd < 0 && errno == ENOENT && make_dirs && slash != String::npos) {
+    if (fd < 0 && Sys::error() == Sys::ENoEnt && make_dirs && slash != String::npos) {
         for (usize at = 1; at <= slash; ++at)
             if (at == slash || path[at] == '/') ::mkdir(path.substr(0, at).c_str(), 0777);
         fd = open_temp(dir, ".ftlc-tmp", 0666, tmp);
     }
-    if (fd < 0) return errno;
+    if (fd < 0) return Sys::error();
     int err = write_all(fd, bytes);
-    if (::close(fd) != 0 && !err) err = errno;
-    if (!err && ::rename(tmp.c_str(), path.c_str()) != 0) err = errno;
+    if (::close(fd) != 0 && !err) err = Sys::error();
+    if (!err && ::rename(tmp.c_str(), path.c_str()) != 0) err = Sys::error();
     if (err) ::unlink(tmp.c_str());
     return err;
 }
@@ -715,24 +770,24 @@ void write_output_file(const char* path, InitList<StringView> parts, bool execut
     int own = open_file_number(path);
     if (own >= 0 || (exists && !S_ISREG(st.st_mode))) {
         std::fflush(nullptr);
-        int fd = own >= 0 ? own : ::open(path, O_WRONLY | O_TRUNC | O_CLOEXEC);
-        int err = fd < 0 ? errno : put_all(fd);
-        if (own < 0 && fd >= 0 && ::close(fd) != 0 && !err) err = errno;
+        int fd = own >= 0 ? own : ::open(path, Sys::OWrOnly | Sys::OTrunc | Sys::OCloexec);
+        int err = fd < 0 ? Sys::error() : put_all(fd);
+        if (own < 0 && fd >= 0 && ::close(fd) != 0 && !err) err = Sys::error();
         if (err) fatal("cannot write output file '{}': {}", path, std::strerror(err));
         return;
     }
     String tmp, dir(path, StringView(path).rfind('/') + 1);
     int fd = open_temp(dir, ".ftlc-out", executable ? 0777 : 0666, tmp);
-    if (fd < 0) fatal("cannot open output file '{}': {}", path, std::strerror(errno));
+    if (fd < 0) fatal("cannot open output file '{}': {}", path, std::strerror(Sys::error()));
     int err = put_all(fd);
-    if (::close(fd) != 0 && !err) err = errno;
+    if (::close(fd) != 0 && !err) err = Sys::error();
 #if defined(__linux__)
 #if defined(__aarch64__)
     constexpr long sys_renameat2 = 276;
 #else
     constexpr long sys_renameat2 = 316;
 #endif
-    if (!err && exists && ::syscall(sys_renameat2, AT_FDCWD, tmp.c_str(), AT_FDCWD, path, 2 ) == 0) {
+    if (!err && exists && ::syscall(sys_renameat2, Sys::AtFdcwd, tmp.c_str(), Sys::AtFdcwd, path, 2 ) == 0) {
         ::unlink(tmp.c_str());
         return;
     }
@@ -740,7 +795,7 @@ void write_output_file(const char* path, InitList<StringView> parts, bool execut
     static_cast<void>(exists);
 #endif
     if (err || ::rename(tmp.c_str(), path) != 0) {
-        int e = err ? err : errno;
+        int e = err ? err : Sys::error();
         ::unlink(tmp.c_str());
         fatal("cannot write output file '{}': {}", path, std::strerror(e));
     }
@@ -753,20 +808,10 @@ String current_dir() {
 
 }
 
-#include "support/diag_options.cpp"
-#include "support/diag_render.cpp"
-#include "support/diag.cpp"
-#include "support/fixit.cpp"
-
 #if defined(__SANITIZE_ADDRESS__)
 #define FTLC_SYSTEM_MALLOC 1
 #endif
 #if defined(__GNUC__) && !defined(__FTLC__) && !defined(FTLC_SYSTEM_MALLOC)
-#include <new>
-#ifdef FTLC_POISON_FREE
-#include <malloc.h>
-#endif
-namespace {
 constexpr usize small_max = 1024;
 struct FreeBlock { FreeBlock* next; };
 thread_local FreeBlock* free_list[small_max / 16 + 1];
@@ -816,7 +861,6 @@ inline void ftl_release(void* p) {
     b->next = free_list[cls];
     free_list[cls] = b;
 }
-}
 void* operator new(usize n) { return ftl_allocate(n); }
 void* operator new[](usize n) { return ftl_allocate(n); }
 void* operator new(usize n, const std::nothrow_t&) noexcept {
@@ -835,3 +879,5 @@ void operator delete[](void* p, const std::nothrow_t&) noexcept { ftl_release(p)
 #pragma GCC diagnostic pop
 #endif
 #endif
+
+}  // extern "C++"

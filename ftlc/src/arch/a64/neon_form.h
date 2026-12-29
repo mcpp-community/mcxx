@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 #pragma once
-#include "ir/neon_vops.h"
-
 namespace Ftl::IR {
 
 struct NeonForm {

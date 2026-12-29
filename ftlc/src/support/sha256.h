@@ -2,12 +2,14 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 #pragma once
+#ifndef FTLC_SHA256_IN_MODULE  // the module unit that includes this imports std instead
 #include <array>
 #include <bit>
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <string_view>
+#endif
 
 namespace Ftl {
 

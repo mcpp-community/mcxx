@@ -1,10 +1,16 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module;
+
+
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
-namespace {
 
 void Parser::track_constructed(Expr*& seq, Expr* obj, Type* t, SrcLoc loc, bool sub) {
     if (!has_exc_ || !cxx() || !fn_) return;
@@ -53,10 +59,11 @@ Expr* Parser::build_before_later_temps(usize later, Vec<usize>& starts, const Fu
     later = min(max(later, temps_floor_), temps_.size());
     Vec<Var*> held(temps_.begin() + later, temps_.end());
     temps_.resize(later);
-    usize calls = exc_calls_.size();
+    // Only this function's calls move, and none of them comes before the first one it noted.
+    usize calls = exc_calls_.size(), from = fn_exc_from(calls);
     Expr* e = build();
     if (usize made = temps_.size() - later; made && !held.empty()) {
-        for (usize c = 0; c < min(calls, exc_calls_.size()); ++c) {
+        for (usize c = from; c < min(calls, exc_calls_.size()); ++c) {
             ExcCall& r = exc_calls_[c];
             if (r.fn != fn_) continue;
             if (r.temps > later) r.temps += made;
@@ -78,16 +85,28 @@ void Parser::calls_in(Expr* e, Vec<Expr*>& out) {
     for (Expr* x : e->cargs()) calls_in(x, out);
 }
 
+static void vars_used(const Expr* e, Vec<Var*>& out) {  // as first_temp walks them
+    if (!e) return;
+    if (e->kind == ExprKind::Var && e->var) out.push_back(e->var);
+    vars_used(e->a, out);
+    if (e->kind != ExprKind::Call) vars_used(e->b, out);
+    vars_used(e->third(), out);
+    for (const Expr* x : e->cargs()) vars_used(x, out);
+}
+
 void Parser::add_elem_cleanup(Expr* calls_of, usize mark, Expr* elem) {
     if (live_.size() <= mark) return;
     Vec<Expr*> calls;
     calls_in(calls_of, calls);
     usize first = SIZE_MAX;
     if (elem && !temps_.empty()) {
-        UnorderedMap<Var*, usize> at;
-        for (usize i = 0; i < temps_.size(); ++i) at[temps_[i]] = i;
-        first_temp(elem, at, first);
-        if (first == SIZE_MAX) first = temps_.size();
+        // The lowest of the temporaries `elem` uses, each where it was pushed last. An element's own are the newest,
+        // and an initializer list has as many elements as it has temporaries, so no index of them all is built here.
+        Vec<Var*> used;
+        vars_used(elem, used);
+        first = temps_.size();
+        for (usize i = temps_.size(); i-- > 0 && !used.empty();)
+            if (std::erase(used, temps_[i])) first = i;
     }
     for (Expr* c : calls) {
         Expr* slot = first && first != SIZE_MAX ? int_lit(0, int_type, c->loc) : nullptr;
@@ -173,12 +192,6 @@ Parser::SavedState Parser::enter_template(u32 ns) {
 void Parser::restore(const SavedState& st) {
     static_cast<SavedState&>(*this) = st;
     peek_lim_ = 0;
-}
-
-[[gnu::always_inline]] bool Parser::in_runtime() const {
-    if (pos_ < user_start_) return true;
-    if (pos_ - rt_memo_lo_ < rt_memo_len_) return rt_memo_;
-    return in_runtime_slow();
 }
 
 [[gnu::noinline]] bool Parser::in_runtime_slow() const {
@@ -412,7 +425,7 @@ Type* Parser::declared_array(Type* base, i64 n) {
         && !(base->kind == TypeKind::Void && cxx() && auto_paren_array())) [[unlikely]]
         fatal(peek().loc(), "creating array of '{}'", Types::display(base));
     if (n > 0 && base->size && u64(n) > u64{0xFFFFFFFF} / base->size && !in_runtime())
-        fatal(peek().loc(), "array of %lld elements of %u byte%s is too large (FTLC objects must be smaller than 4 GiB)",
+        fatal(peek().loc(), "array of %lld elements of %u byte%s is too large (mcxx objects must be smaller than 4 GiB)",
               static_cast<long long>(n), base->size, base->size == 1 ? "" : "s");
     return array(base, n);
 }
@@ -423,32 +436,11 @@ Expr* Parser::arg_at(const Vec<Expr*>& args, usize i) {
     return args[i];
 }
 
-[[gnu::always_inline]] const Token& Parser::peek(usize k) const {
-    if (pos_ + k >= peek_lim_) [[unlikely]]
-        return peek_slow(pos_ + k);
-    check_peek_lim();
-    return toks_[pos_ + k];
-}
-
-void Parser::check_peek_lim() const {
-#ifdef FTL_CHECKED
-    if (peek_lim_ > peek_limit())
-        fatal(toks_[min(pos_, toks_.size() - 1)].loc(), "internal: peek_lim_ beyond a marked token position");
-#endif
-}
-
 [[gnu::noinline]] const Token& Parser::peek_slow(usize p) const {
     if (p == split_pos_) return gt_tok_;
     if (p == rename_pos_) return rename_tok_;
     peek_lim_ = peek_limit();
     return toks_[min(p, toks_.size() - 1)];
-}
-
-[[gnu::always_inline]] const Token& Parser::next() {
-    if (pos_ >= peek_lim_) [[unlikely]]
-        return next_slow();
-    check_peek_lim();
-    return toks_[pos_++];
 }
 
 [[gnu::noinline]] const Token& Parser::next_slow() {
@@ -466,12 +458,6 @@ void Parser::check_peek_lim() const {
         fatal(toks_.back().loc(), "unexpected end of file");
     peek_lim_ = peek_limit();
     return toks_[pos_++];
-}
-
-[[gnu::always_inline]] bool Parser::accept(Tok k) {
-    if (!is(k)) return false;
-    ++pos_;
-    return true;
 }
 
 const Token& Parser::expect(Tok k) {
@@ -534,7 +520,8 @@ int Parser::qual_chain_slow(usize k, usize* end, int ns) const {
             type_lookup_ = true;
             const Entry* t = lookup(s);
             type_lookup_ = false;
-            if (t && t->kind == EntryKind::Namespace) e = t;
+            // [basic.lookup.qual]: a class or enumeration that a function hides still names a scope before `::`.
+            if (t && (t->kind == EntryKind::Namespace || (t->kind == EntryKind::Type && !t->rt))) e = t;
             else
                 for (usize i = table_[s].size(); i-- > 0 && e->kind != EntryKind::Namespace;)
                     if (table_[s][i].kind == EntryKind::Namespace) e = &table_[s][i];
@@ -621,6 +608,7 @@ bool Parser::using_visible(usize at) const {
     if (at < tu_start_ && pos_ >= tu_start_ && !using_views_.empty() && !class_inst_depth_ && !(fn_ && fn_->inst_depth)
         && tu_count_ < parse_setup.unit_reads->size())
         if (auto it = using_views_.find(at); it != using_views_.end() && it->second.first != tu_count_
+            && it->second.first != view_all
             && !(it->second.second && reads_have((*parse_setup.unit_reads)[tu_count_], it->second.second)))
             return false;
     if (at <= pos_ || class_inst_depth_ || (fn_ && fn_->inst_depth)) return true;
@@ -636,7 +624,8 @@ const Entry* Parser::lookup_in(u32 ns, u32 sym, bool via_using, NsSeen* seen) co
     const Entry* unnamed = nullptr;
     for (usize i = st.size(); i-- > 0;) {
         if (st[i].depth != 0 || type_lookup_hides(st[i])) continue;
-        if (view_filter_ && st[i].kind == EntryKind::Type && !st[i].rt && view_hides(st[i].p)) [[unlikely]]
+        if (view_filter_ && st[i].kind == EntryKind::Type && !st[i].rt && view_hides(st[i].p)
+            && !module_state_.reexports(st[i].p, st[i].ns)) [[unlikely]]
             continue;
         if (st[i].member
             && (st[i].kind != EntryKind::Type || !static_cast<Type*>(st[i].p)->is_struct()
@@ -718,7 +707,8 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
             if (x.depth < floor_) continue;
             return &x;
         }
-        if (view_filter_ && x.kind == EntryKind::Type && !x.rt && view_hides(x.p)) [[unlikely]]
+        if (view_filter_ && x.kind == EntryKind::Type && !x.rt && view_hides(x.p)
+            && !module_state_.reexports(x.p, x.ns)) [[unlikely]]
             continue;
         if (&x == skip) continue;
         int r = x.rt && !ns_effective(x.ns) ? lib_rank(sym) : ns_rank(x.ns);
@@ -816,7 +806,7 @@ void Parser::note_deleted_template(TemplateDef* td, usize semi) {
     if (semi >= 2 && toks_[semi - 2].kind == Tok::Assign && toks_[semi - 1].kind == Tok::Ident
         && toks_[semi - 1].sym == S_delete) {
         td->deleted = deleted_templates_ = true;
-        if (view_filter_) tu_view_decls_[td].push_back({static_cast<u32>(tu_count_), read_of_line(toks_[semi].loc().line)});
+        if (view_filter_) tu_view_decls_[td].push_back({view_unit(), read_of_line(toks_[semi].loc().line)});
     }
 }
 
@@ -980,7 +970,8 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
         && stack.back().kind != EntryKind::Func && !shadows_runtime && kind != EntryKind::Namespace
         && (cxx() || stack.back().kind != EntryKind::Namespace)
         && (depth() > 0 || stack.back().ns == cur_ns_)
-        && !(view_filter_ && stack.back().kind == EntryKind::Type && !stack.back().rt && view_hides(stack.back().p))
+        && !(view_filter_ && stack.back().kind == EntryKind::Type && !stack.back().rt && view_hides(stack.back().p)
+             && !module_state_.reexports(stack.back().p, stack.back().ns))
         && !(
             (kind == EntryKind::Type || kind == EntryKind::Template || kind == EntryKind::EnumConst)
             && stack.back().kind == kind
@@ -1020,8 +1011,22 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
         fatal(loc, "redefinition of '{}'", interner().name(sym));
     if (member_shadow) member_shadows_.push_back({sym, p});
     if (view_filter_ && kind == EntryKind::Type && depth() == 0 && class_body_depth_ == 0 && !in_runtime() && cxx()
-        && static_cast<Type*>(p)->is_class())
-        tu_view_decls_[p].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line ? loc.line : peek().loc().line)});
+        && static_cast<Type*>(p)->is_class()) {
+        if (bringing_ && module_state_.exports) module_state_.reexported[p].push_back(cur_ns_);
+        else tu_view_decls_[p].push_back({view_unit(), read_of_line(loc.line ? loc.line : peek().loc().line)});
+    }
+    if (exporting() && depth() == 0 && class_body_depth_ == 0)
+        exported_here_.insert(u64(cur_ns_) << 32 | sym);
+    if (kind == EntryKind::Var) note_fragment_decl(p, loc);
+    // [module.unit]: a using-declaration or an alias attaches nothing; classes are marked by tu_tag, and enumerations
+    // where they are made. An enumerator's `p` is its type, which others have too: it goes with its enumeration.
+    if (module_state_.attached() && !in_runtime() && p && kind != EntryKind::Type && kind != EntryKind::EnumConst
+        && !bringing_ && depth() == 0 && class_body_depth_ == 0) {
+        // The first declaration says whether the entity is exported; functions and classes are noted where they are made.
+        if (bool fresh = attached_.emplace(p, module_owner()).second;
+            fresh && exporting() && kind != EntryKind::Func)
+            exported_.insert(p);
+    }
     if (tu_main_lines_ && depth() == 0 && class_body_depth_ == 0) {
         SrcLoc at = loc.line ? loc : peek().loc();
         if ((kind != EntryKind::Namespace || p) && in_tu_main(at)
@@ -1036,7 +1041,9 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
                 if (auto [v, fresh] = tu_prev_consts_.try_emplace(sym, value); !fresh && v->second != value)
                     tu_distinct_typedefs_.insert(sym);
         } else if (kind == EntryKind::Var && !in_runtime() && (decl_internal_ || (cur_ns_ && nss_[cur_ns_].sym == 0))) {
-            header_statics_.push_back({sym, static_cast<Var*>(p)}), static_cast<Var*>(p)->header_static = 1;
+            static_cast<Var*>(p)->header_static = 1;
+            // Only a header's gets each later unit a copy: no other unit reaches one of the unit's own file.
+            if (!in_tu_main(at)) header_statics_.push_back({sym, static_cast<Var*>(p)});
             if (Var* o = !stack.empty() && stack.back().depth == 0 && stack.back().ns == cur_ns_
                         && stack.back().kind == EntryKind::Var ? static_cast<Var*>(stack.back().p) : nullptr;
                 o && o->header_static)
@@ -1225,14 +1232,6 @@ bool Parser::hidden_locally(u32 sym) const {
     return !class_frames_.empty() && frame_entry(sym, true);
 }
 
-const Entry* Parser::lookup_table(u32 sym) const {
-    if (sym >= table_.size() || table_[sym].empty()) return nullptr;
-    const auto& st = table_[sym];
-    if (st.back().depth != 0 && st.back().depth >= floor_ && !type_lookup_hides(st.back()))
-        return &st.back();
-    return lookup_global(st, sym);
-}
-
 [[gnu::noinline]] const Entry* Parser::lookup_global(const Vec<Entry>& st, u32 sym) const {
     const Entry* e = nss_.size() > 1 ? lookup_ns_memo(st, sym) : lookup_global_entry(st);
     if (e && (cur_class_ || body_class_)) [[unlikely]]
@@ -1368,4 +1367,5 @@ bool Parser::foreign_outer_auto(const Entry& e) const {
 }
 
 }
-}
+
+}  // extern "C++"

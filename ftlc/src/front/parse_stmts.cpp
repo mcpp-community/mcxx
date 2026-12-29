@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -37,7 +41,6 @@ Expr* Parser::with_temps(usize mark, Expr* e) {
 static void ascii_lower(String& s) {
     for (char& c : s) c = char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
 }
-namespace {
 
 Stmt* Parser::asm_bit_idiom(const String& t, const Vec<AsmOperand>& outs, const Vec<AsmOperand>& ins,
                             const Vec<String>& clobbers, SrcLoc loc) {
@@ -335,7 +338,7 @@ Stmt* Parser::asm_stmt(SrcLoc loc) {
                 t = x64, known = true;
                 break;
             }
-    if (!known) fatal(loc, "inline assembly for target {} is not supported by FTLC yet",
+    if (!known) fatal(loc, "inline assembly for target {} is not supported by mcxx yet",
                       target_name());
     auto reg_of = [&](const Operand& op) -> String {
         const Operand* q = &op;
@@ -395,7 +398,7 @@ Stmt* Parser::asm_stmt(SrcLoc loc) {
         }
         return seq;
     };
-    auto unsupported = [&] { fatal(loc, "inline assembly template \"{}\" is not supported by FTLC yet",
+    auto unsupported = [&] { fatal(loc, "inline assembly template \"{}\" is not supported by mcxx yet",
                                    tmpl); };
     if (target_is_x64 && !labels.empty()) return asm_blob(tmpl, outs, ins, clobbers, labels, loc);
     if ((t == "mov %%rsp,%0" || t == "movq %%rsp,%0")
@@ -606,7 +609,7 @@ Stmt* Parser::asm_blob(
             return x;
         }
         bool gpr = false, mem = false, imm = false, xmm = false;
-        if (c == "t" || c == "u") fatal(loc, "FTLC does not support the x87 asm constraints 't' and 'u'");
+        if (c == "t" || c == "u") fatal(loc, "mcxx does not support the x87 asm constraints 't' and 'u'");
         for (usize k = 0; k < c.size(); ++k) switch (c[k]) {
                 case 'a': x.reg = 0; break;
                 case 'c': x.reg = 1; break;
@@ -954,12 +957,20 @@ Stmt* Parser::asm_blob(
     return b;
 }
 
+// FTLC passes scalars as SysV does, and classes, 128-bit and x87 values its own way.
+static bool sysv_scalar(const Type* p) {
+    return p->kind <= TypeKind::Ptr || (p->kind == TypeKind::Ref && !p->copy_in);
+}
+
+static bool function_pointer(const Type* p) { return p->kind == TypeKind::Ptr && p->base->kind == TypeKind::Func; }
+
 void Parser::define_asm_functions() {
     for (AsmFile& af : asm_files_) resolve_asm_symbols(af);
     UnorderedMap<const Func*, u32> symbol_of;
     for (const auto& [sym, f] : asm_symbol_funcs_)
         if (sym != f->name && asm_funcs_.contains(sym)) symbol_of.emplace(f, sym);
-    for (Func* f : prog_.funcs) {
+    for (usize k = 0, n = prog_.funcs.size(); k < n; ++k) {  // the loop adds functions
+        Func* f = prog_.funcs[k];
         auto it = asm_funcs_.find(f->name);
         if (auto s = symbol_of.find(f); it == asm_funcs_.end() && s != symbol_of.end()) it = asm_funcs_.find(s->second);
         if (it == asm_funcs_.end() || f->lazy || f->runtime) continue;
@@ -970,22 +981,174 @@ void Parser::define_asm_functions() {
                 fatal(f->loc, "multiple definition of '{}' (file-scope asm defines it too)", n);
             if (!c_weak) continue;
         }
-        if (asm_files_[it->second.first].indirect)
-            for (Type* p : f->ty->params)
-                if (p->kind == TypeKind::Ptr && p->base->kind == TypeKind::Func) {
-                    StringView n = interner().name(f->name);
-                    warning(Warn::AsmFnPtr, f->loc,
-                            "'{}' is defined by assembly that calls or jumps indirectly and is "
-                            "given a function pointer: FTLC function pointers are ids, not code addresses",
-                            n);
-                    break;
-                }
+        bool takes_code = asm_files_[it->second.first].indirect && any_of(f->ty->params, function_pointer);
         lx_.strings.emplace_back("\xE9\0\0\0\0", 5);
         usize s = lx_.strings.size() - 1;
         prog_.asm_refs[i64(s)].push_back(
             {asm_files_[it->second.first].host, nullptr, i64(it->second.second), 1, 'j'});
+        if (takes_code && target_is_x64 && !f->ty->variadic && !f->ty->base->is_aggregate()) {
+            pass_code_addresses(f, s);
+            continue;
+        }
+        if (takes_code)
+            warning(Warn::AsmFnPtr, f->loc,
+                    "'{}' is defined by assembly that calls or jumps indirectly and is "
+                    "given a function pointer: mcxx function pointers are ids, not code addresses",
+                    interner().name(f->name));
         f->body = asm_defined_body(f, s);
     }
+}
+
+// Assembly that may jump to a function pointer gets the code address instead of the id: `f` converts its function
+// pointers and calls a naked function that jumps into the assembly.
+void Parser::pass_code_addresses(Func* f, usize code) {
+    Func* code_of = asm_code_of();
+    String name = "__ftl_asm." + String(interner().name(f->name));
+    Func* entry = internal_func(interner().intern(name), f->ty->base, f->ty->params);
+    entry->body = asm_defined_body(entry, code);
+    use(entry);
+    f->params.clear();
+    for (Type* p : f->ty->params) f->params.push_back(new_var(0, p));
+    f->locals = f->params;
+    Override in_f(fn_, f);
+    Expr* call = mk(ExprKind::Call, f->ty->base, f->loc);
+    call->fn = entry;
+    for (Var* p : f->params) {
+        Expr* a = var_node(p, p->ty, f->loc);
+        if (function_pointer(p->ty)) {
+            fp_raw_.insert(sig_key(p->ty->base));  // assembly may hand the address back: a call through it goes to it
+            Expr* address = mk(ExprKind::Call, long_type, f->loc);
+            address->fn = code_of;
+            address->args().push_back(cast(a, long_type));
+            a = cast(address, p->ty);
+        }
+        call->args().push_back(a);
+    }
+    Stmt* s = mk_stmt(f->ty->base->kind == TypeKind::Void ? StmtKind::Expr : StmtKind::Return, f->loc);
+    s->expr = call;
+    f->body = block_of({s}, f->loc);
+}
+
+Func* Parser::asm_code_of() {
+    if (!asm_code_of_) {
+        asm_code_of_ = internal_func(interner().intern("__ftl_asm_code_of"), long_type, {long_type});
+        use(asm_code_of_);
+    }
+    return asm_code_of_;
+}
+
+// `void(int)` or `void(int, T*, U*)`.
+static bool signal_handler_type(const Type* ft) {
+    const auto& p = ft->params;
+    return !ft->variadic && ft->base->kind == TypeKind::Void
+        && (p.size() == 1 || (p.size() == 3 && p[1]->kind == TypeKind::Ptr && p[2]->kind == TypeKind::Ptr))
+        && p[0]->kind == TypeKind::Int;
+}
+
+// The kernel calls a signal handler, and returns from it through a restorer, by address. Function pointers are ids
+// here, so such a function converted to a data pointer, as into the record of a `rt_sigaction` system call, gives its
+// code address. Converted back, it is the id again. Handler: `void(int)` or `void(int, T*, U*)`. Restorer: a `void()`
+// of C linkage with no body here, written in assembly.
+Expr* Parser::kernel_address(Expr* e, Type* to) {
+    Func* f = e->kind == ExprKind::FuncRef ? e->fn : e->kind == ExprKind::Int ? func_of_id(e->ival) : nullptr;
+    if ((e->kind == ExprKind::Int && !f) || (e->kind == ExprKind::FuncRef && (!f || f->next_overload || template_refs_.contains(f))))
+        return nullptr;
+    Type* ft = e->kind == ExprKind::FuncRef ? visible_func_type(f)
+        : e->ty->kind == TypeKind::Func ? e->ty
+        : e->ty->kind == TypeKind::Ptr && e->ty->base && e->ty->base->kind == TypeKind::Func && !e->ty->mem_of ? e->ty->base
+                                                                                                           : nullptr;
+    if (!ft || ft->variadic || ft->base->kind != TypeKind::Void || fn_->constexpr_kind >= 2) return nullptr;
+    bool handler = signal_handler_type(ft);
+    bool restorer = ft->params.empty() && f && !f->body && !f->lazy && (!cxx() || f->extern_c || f->c_linkage == 1);
+    if (!handler && !restorer) return nullptr;
+    fp_raw_.insert(sig_key(ft));
+    Expr* call = mk(ExprKind::Call, long_type, e->loc);
+    call->fn = asm_code_of();
+    call->args().push_back(un(ExprKind::Cast, long_type, decay(e)));
+    return un(ExprKind::Cast, to, call);
+}
+
+// The reverse conversion matters only if some id was turned into an address, which may happen later in the program.
+// Until the end of the program the converted value is only noted.
+void Parser::note_kernel_address(Expr* e, const Type* to) {
+    bool word = e->ty->is_integer() || (e->ty->kind == TypeKind::Ptr && !e->ty->mem_of);
+    if (e->kind != ExprKind::Int && word && signal_handler_type(to->base) && fn_->constexpr_kind < 2) asm_id_sites_.push_back(e);
+}
+
+// Each noted value goes through `__ftl_asm_id_of`: the id whose entry of the table returns it, else the value itself.
+bool Parser::build_asm_id_of() {
+    if (!asm_code_of_ || (asm_id_sites_.empty() && (!asm_id_of_ || asm_id_funcs_ == func_by_id_.size()))) return false;
+    if (!asm_id_of_) {
+        asm_id_of_ = internal_func(interner().intern("__ftl_asm_id_of"), long_type, {long_type});
+        lx_.strings.emplace_back();
+        asm_id_blob_ = lx_.strings.size() - 1;
+        asm_id_of_->body = asm_defined_body(asm_id_of_, asm_id_blob_);
+        use(asm_id_of_);
+    }
+    for (Expr* e : asm_id_sites_) {
+        Expr* value = mk(e->kind, e->ty, e->loc);
+        *value = *e;
+        Expr* call = mk(ExprKind::Call, long_type, e->loc);
+        call->fn = asm_id_of_;
+        call->args().push_back(un(ExprKind::Cast, long_type, value));
+        *e = *un(ExprKind::Cast, value->ty, call);
+    }
+    asm_id_sites_.clear();
+    asm_id_funcs_ = func_by_id_.size();
+    Vec<Program::AsmRef>& refs = prog_.asm_refs[i64(asm_id_blob_)];
+    refs.clear();
+    // mov rax,rdi; xor ecx,ecx; lea rdx,[rip+table]
+    // next: cmp rcx,n; jae done; cmp word [rdx+rcx*8],0x8d48 (a `lea` entry); jne skip
+    //       movsxd r8,dword [rdx+rcx*8+3]; lea r8,[r8+rcx*8+7]; add r8,rdx; cmp r8,rdi; jne skip
+    //       lea rax,[rcx+16]; ret
+    // skip: inc rcx; jmp next
+    // done: ret
+    static constexpr char code[] = "\x48\x89\xF8\x31\xC9\x48\x8D\x15\0\0\0\0\x48\x81\xF9\0\0\0\0\x73\x24"
+                                   "\x66\x81\x3C\xCA\x48\x8D\x75\x17\x4C\x63\x44\xCA\x03\x4D\x8D\x44\xC8\x07"
+                                   "\x49\x01\xD0\x49\x39\xF8\x75\x05\x48\x8D\x41\x10\xC3\x48\xFF\xC1\xEB\xD3\xC3";
+    static_assert(first_func_id == 16 && sizeof code == 59);
+    String blob(code, sizeof code - 1);
+    u32 n = u32(asm_id_funcs_);
+    std::memcpy(&blob[15], &n, 4);
+    refs.push_back({asm_code_of_, nullptr, 29, 8, 'j'});  // the table follows the 29 bytes of the head
+    lx_.strings[asm_id_blob_] = std::move(blob);
+    return true;
+}
+
+// Ids are dense, so the conversion is a table of code: entry i is `lea rax, [rip+g]; ret` for the function of id
+// first_func_id + i. An id of a function that assembly cannot call, and any other value, comes back unchanged.
+bool Parser::build_asm_code_of() {
+    bool changed = build_asm_id_of();
+    if (!asm_code_of_ || (asm_code_of_->body && asm_code_funcs_ == func_by_id_.size())) return changed;
+    if (!asm_code_of_->body) {
+        lx_.strings.emplace_back();
+        asm_code_blob_ = lx_.strings.size() - 1;
+        asm_code_of_->body = asm_defined_body(asm_code_of_, asm_code_blob_);
+    }
+    asm_code_funcs_ = func_by_id_.size();
+    // lea rax,[rdi-16]; cmp rax,n; jae 1f; lea rcx,[rip+table]; lea rax,[rcx+rax*8]; jmp rax; 1: mov rax,rdi; ret
+    static constexpr char head[] = "\x48\x8D\x47\xF0\x48\x3D\0\0\0\0\x73\x0D\x48\x8D\x0D\x0A\0\0\0"
+                                   "\x48\x8D\x04\xC1\xFF\xE0\x48\x89\xF8\xC3";
+    static_assert(first_func_id == 16 && sizeof head == 30);
+    String blob(head, sizeof head - 1);
+    u32 n = u32(asm_code_funcs_);
+    std::memcpy(&blob[6], &n, 4);
+    Vec<Program::AsmRef>& refs = prog_.asm_refs[i64(asm_code_blob_)];
+    refs.clear();
+    for (Func* g : func_by_id_) {
+        const Type* t = g->ty;
+        bool callable = (!g->cls || g->is_static) && !t->variadic && sysv_scalar(t->base)
+            && std::ranges::all_of(t->params, sysv_scalar) && (g->body || g->lazy || !(g->attrs & FnAttr::Weak));
+        if (!callable) {
+            blob.append("\x48\x89\xF8\xC3\x90\x90\x90\x90", 8);
+            continue;
+        }
+        use(g);
+        refs.push_back({g, nullptr, 0, u32(blob.size() + 3), 'j'});
+        blob.append("\x48\x8D\x05\0\0\0\0\xC3", 8);
+    }
+    lx_.strings[asm_code_blob_] = std::move(blob);
+    return true;
 }
 
 void Parser::resolve_asm_symbols(AsmFile& af) {
@@ -1024,21 +1187,18 @@ void Parser::resolve_asm_symbols(AsmFile& af) {
     };
     auto check = [&](const Target& t, char kind, const String& name) {
         if (t.c_fn && kind != 'j')
-            fatal(where, "assembly: the address of function '{}' (FTLC function pointers are not code addresses: "
+            fatal(where, "assembly: the address of function '{}' (mcxx function pointers are not code addresses: "
                   "asm may call a C function, not take its address)", name);
         if (t.fn && kind != 'j' && kind != 'r')
-            fatal(where, "assembly: FTLC does not support the absolute address of code label '{}' of another file "
-                  "(FTLC places each function itself)", name);
+            fatal(where, "assembly: mcxx does not support the absolute address of code label '{}' of another file "
+                  "(mcxx places each function itself)", name);
         if (t.var && kind == 'j') fatal(where, "assembly: a jump or call to data '{}'", name);
         if (t.c_fn && t.fn->ty->variadic)
-            fatal(where, "assembly: a call of variadic function '{}' (FTLC passes the extra arguments its own way, "
+            fatal(where, "assembly: a call of variadic function '{}' (mcxx passes the extra arguments its own way, "
                   "not in SysV's registers)", name);
-        auto scalar = [](const Type* p) {
-            return p->kind <= TypeKind::Ptr || (p->kind == TypeKind::Ref && !p->copy_in);
-        };
-        if (t.c_fn && (!scalar(t.fn->ty->base) || !std::ranges::all_of(t.fn->ty->params, scalar)))
+        if (t.c_fn && (!sysv_scalar(t.fn->ty->base) || !std::ranges::all_of(t.fn->ty->params, sysv_scalar)))
             fatal(where, "assembly: a call of '{}', which takes or returns a class, a structure or a 128-bit or x87 "
-                  "value (FTLC passes those its own way, not as SysV does)", name);
+                  "value (mcxx passes those its own way, not as SysV does)", name);
         if (t.var && (kind == 't') != t.var->tls)
             fatal_printf(where, kind == 't' ? "assembly: '%s@tpoff' of an object that is not thread-local"
                                       : "assembly: thread-local '%s' is addressed by its offset only ('%s@tpoff')",
@@ -1074,7 +1234,7 @@ void Parser::resolve_asm_symbols(AsmFile& af) {
         }
         Target t = target(d.sym);
         if (t.missing) continue;
-        if (t.fn) fatal(at, "assembly: the address of code '{}' in data (FTLC function pointers are not code addresses)", d.sym);
+        if (t.fn) fatal(at, "assembly: the address of code '{}' in data (mcxx function pointers are not code addresses)", d.sym);
         if (d.width != 8)
             fatal(at, "assembly: the address of '%s' needs 8 bytes (.quad), not %d", d.sym.c_str(), d.width);
         check(t, 'q', d.sym);
@@ -1113,7 +1273,7 @@ Stmt* Parser::naked_body(Func* f) {
         expect(Tok::Semi);
         text += "\n";
     }
-    if constexpr (!target_is_x64) fatal(loc, "naked functions for target {} are not supported by FTLC yet",
+    if constexpr (!target_is_x64) fatal(loc, "naked functions for target {} are not supported by mcxx yet",
                                         target_name());
     String out;
     asm_directives(text, loc);
@@ -1156,19 +1316,8 @@ Expr* Parser::flush_temps_slow(usize mark) {
     Expr* seq = nullptr;
     usize n_calls = exc_calls_.size();
     usize first = fn_exc_from(n_calls);
-    for (usize i = temps_.size(); i-- > mark;) {
-        usize before = exc_calls_.size();
-        seq = comma(seq, temp_destroy(temps_[i]));
-        for (usize k = before; k < exc_calls_.size() && i > mark; ++k) {
-            if (exc_calls_[k].fn != fn_) continue;
-            Expr* rest = nullptr;
-            Override no_check(no_exc_check_, true);
-            for (usize j = i; j-- > mark;) rest = comma(rest, temp_destroy(temps_[j]));
-            if (rest) exc_calls_[k].call->b = comma(rest, exc_calls_[k].call->b);
-        }
-    }
-    exc_calls_.resize(n_calls);
-    if (fn_) fn_->exc_first = 0;
+    // Each temporary's destruction without checks is built once, for the cleanup of every call that needs it: the
+    // lowering shares what is the same expression.
     Vec<Pair<bool, Expr*>> made;
     auto exc_temp = [&](usize i) {
         if (i - mark >= made.size()) made.resize(i - mark + 1);
@@ -1180,6 +1329,20 @@ Expr* Parser::flush_temps_slow(usize mark) {
         }
         return d;
     };
+    for (usize i = temps_.size(); i-- > mark;) {
+        usize before = exc_calls_.size();
+        seq = comma(seq, temp_destroy(temps_[i]));
+        for (usize k = before; k < exc_calls_.size() && i > mark; ++k) {
+            if (exc_calls_[k].fn != fn_) continue;
+            Expr* rest = nullptr;
+            Override no_check(no_exc_check_, true);
+            for (usize j = i; j-- > mark;)
+                rest = comma(rest, temps_[j]->no_dtor == Var::stolen ? temp_destroy(temps_[j]) : exc_temp(j));
+            if (rest) exc_calls_[k].call->b = comma(rest, exc_calls_[k].call->b);
+        }
+    }
+    exc_calls_.resize(n_calls);
+    if (fn_) fn_->exc_first = 0;
     for (usize k = first; k < exc_calls_.size(); ++k) {
         ExcCall r = exc_calls_[k];
         if (r.fn == fn_) {
@@ -1746,6 +1909,7 @@ Var* Parser::outer_var(u32 sym, u32 ns, Type* ty, bool tls, bool is_const, SrcLo
         g->undefined = undef;
         g->data().assign(ty->size, 0);
         prog_.globals.push_back(g);
+        if (u32 owner = !hide ? module_owner() : 0) attached_.emplace(g, owner);
     }
     if (hide) return unit_hidden_vars_[u64{ns} << 32 | sym] = g;
     if (sym >= table_.size()) table_.resize(sym + 64);
@@ -4032,7 +4196,7 @@ Stmt* Parser::statement_inner() {
                     }
                     static_init_ = was;
                     if (is(Tok::Ellipsis) && wide_case_.contains(s))
-                        fatal(peek().loc(), "FTLC does not support case ranges wider than 64 bits");
+                        fatal(peek().loc(), "mcxx does not support case ranges wider than 64 bits");
                     if (accept(Tok::Ellipsis) && !case_range()) return nullptr;
                 } else if (is_case) {
                     s->case_value = const_int(label());
@@ -4215,7 +4379,6 @@ void Parser::discarded_volatile_call(Stmt* s, usize e_from) {
         s->expr = x->a;
 }
 
-namespace {
 StringView std_family(const Type* t) {
     if (!t) return {};
     if (t->kind == TypeKind::Ref) t = t->base;
@@ -4273,7 +4436,6 @@ bool std_free_nodiscard(StringView n, usize nargs) {
                       "cbegin cend crbegin crend data empty end rbegin rend size ssize launder back_inserter "
                       "front_inserter inserter make_move_iterator make_reverse_iterator to_string to_wstring "
                       "duration_cast time_point_cast is_eq is_neq is_lt is_lteq is_gt is_gteq async");
-}
 }
 
 bool Parser::std_nodiscard(Func* fn, usize nargs) {
@@ -4687,7 +4849,7 @@ Stmt* Parser::range_for_over(Stmt* s, DeclSpec& ds, Type* decl_ty, u32 name, Src
         }
         if (pre) data = comma(pre, data);
     } else {
-        fatal_printf(loc, rt->is_class() ? "range-for over '%s' is not supported by FTLC yet"
+        fatal_printf(loc, rt->is_class() ? "range-for over '%s' is not supported by mcxx yet"
                                   : "invalid range expression of type '%s': it has no begin() and end()",
               Types::display(rt).c_str());
     }
@@ -4976,4 +5138,5 @@ Stmt* Parser::scoped_statement() {
 }
 
 }
-}
+
+}  // extern "C++"

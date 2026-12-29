@@ -759,7 +759,13 @@ long __FTL_NR_ppoll(long fds, long n, long ts, long mask, long, long) {
   if (mask) __FTL_NR_rt_sigprocmask(2, (long)&old, 0, 0, 0, 0);
   return r;
 }
-long __FTL_NR_pselect6(long n, long r, long w, long e, long ts, long) { return __ftl_mac_ret(__darwin_pselect((int)n, (void*)r, (void*)w, (void*)e, (void*)ts, 0)); }
+long __FTL_NR_pselect6(long n, long r, long w, long e, long ts, long arg) {
+  long mask = arg ? *(const long*)arg : 0, old;
+  if (mask) __FTL_NR_rt_sigprocmask(2, mask, (long)&old, 0, 0, 0);
+  long k = __ftl_mac_ret(__darwin_pselect((int)n, (void*)r, (void*)w, (void*)e, (void*)ts, 0));
+  if (mask) __FTL_NR_rt_sigprocmask(2, (long)&old, 0, 0, 0, 0);
+  return k;
+}
 
 #define __FTL_ULOCK 0x01000001u
 long __FTL_NR_futex(long a, long op, long v, long ts, long, long) {

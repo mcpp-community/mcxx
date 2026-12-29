@@ -1,11 +1,14 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "support/hash.h"
+module ftlc.base;
+
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
 
 namespace Ftl {
-
-namespace {
 
 struct ResolvedEdit {
     String file;
@@ -403,7 +406,7 @@ bool write_atomically(const String& given, const String& data) {
     struct stat st;
     if (path.empty() || stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || !(st.st_mode & 0222)) return false;
     String tmp = path + ".ftlc-fix." + std::to_string(getpid()) + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    int fd = open(tmp.c_str(), Sys::OWrOnly | Sys::OCreat | Sys::OExcl | Sys::ONoFollow, 0600);
     if (fd < 0) return false;
     bool ok = write_all(fd, data) == 0 && fchmod(fd, st.st_mode & 07777) == 0 && fsync(fd) == 0;
     ok = close(fd) == 0 && ok;
@@ -444,10 +447,8 @@ void fix_hint(String& out) {
     FixState& f = fix_state();
     if (f.mode != FixMode::Off || f.fixes.empty()) return;
     const Style& s = palette();
-    out += String(s.dim) + "; " + s.reset + s.bold + "ftlc --fix" + s.reset + s.dim + " fixes "
+    out += String(s.dim) + "; " + s.reset + s.bold + "mcxx --fix" + s.reset + s.dim + " fixes "
         + std::to_string(f.fixes.size()) + s.reset;
-}
-
 }
 
 void diag_fix_set_macro_starts(const Vec<SrcLoc>* starts) { macro_starts = starts; }
@@ -582,7 +583,7 @@ void diag_fix_finish() {
             + (nfiles == 1 ? " file" : " files")
                          : String("no fixes to apply");
     msgs +=
-        String(s.bold) + "ftlc --fix" + (f.mode == FixMode::DryRun ? "-dry-run" : "") + ": " + s.reset + sum + "\n";
+        String(s.bold) + "mcxx --fix" + (f.mode == FixMode::DryRun ? "-dry-run" : "") + ": " + s.reset + sum + "\n";
     std::fflush(stderr);
     if (!diff.empty()) {
         std::fwrite(diff.data(), 1, diff.size(), stdout);
@@ -599,3 +600,5 @@ void diag_fix_finish() {
 }
 
 }
+
+}  // extern "C++"

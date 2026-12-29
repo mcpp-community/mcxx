@@ -1,17 +1,12 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/passes.h"
+module ftlc.ir;
 
-#include <atomic>
-#include <cstdlib>
-#include <cstring>
+import std.compat;
+import ftlc.sys;
 
-#include "arch/wasm/structure.h"
-#include "ir/alias.h"
-#include "ir/cfg.h"
-#include "ir/facts.h"
-#include "ir/util.h"
+extern "C++" {
 
 namespace Ftl::IR {
 
@@ -850,7 +845,7 @@ static u64 facts_key(const Function& f) {
     return h.finish().lo;
 }
 
-static_assert(offsetof(Inst, id) + sizeof(Inst::id) == 16, "an instruction's small fields and id: two words");
+static_assert(__builtin_offsetof(Inst, id) + sizeof(Inst::id) == 16, "an instruction's small fields and id: two words");
 static u64 inst_word(const Inst* i, int k) {
     u64 w;
     std::memcpy(&w, reinterpret_cast<const char*>(i) + 8 * k, 8);
@@ -1162,3 +1157,5 @@ void optimize(Module& m, int level, FunctionSink* sink) {
 }
 
 }
+
+}  // extern "C++"

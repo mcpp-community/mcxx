@@ -1,15 +1,18 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "arch/wasm/eh.h"
-#include "arch/wasm/wasm.h"
+module ftlc.codegen;
+
+import std.compat;
+
+#if defined(FTL_OS_WASI)
+
+extern "C++" {
 
 namespace Ftl::Backend {
 
 using namespace IR;
 using namespace Wasm;
-
-namespace {
 
 constexpr StringView entry_export = "_start", reactor_export = "_initialize", memory_export = "memory";
 
@@ -33,8 +36,6 @@ void put_addr_init(Vec<u8>& out, u64 v) {
     out.push_back(addr_type == ValType::I64 ? Opc::I64Const : Opc::I32Const);
     put_sleb(out, i64(v));
     out.push_back(Opc::End);
-}
-
 }
 
 namespace Wasm {
@@ -385,3 +386,7 @@ StringView object_unit_section(StringView o) {
 }
 
 }
+
+}  // extern "C++"
+
+#endif

@@ -1,0 +1,1 @@
+A using-declaration attaches nothing to a module: an entity of the global module can still be defined by another unit.

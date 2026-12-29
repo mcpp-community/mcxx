@@ -1,0 +1,8 @@
+// Apache License 2.0, see LICENSE-APACHE
+// Copyright (c) 2026 mcpp-community
+
+Package {
+    name: "proj"
+    version: "0.1.0"
+    entry: "proj.main"
+}

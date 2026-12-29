@@ -1,22 +1,25 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include <cstdarg>
-#include <signal.h>
-#include <unistd.h>
+module;
 
-#include "support/common.h"
-#include "support/parallel.h"
-#include "support/diag_state.h"
+#include "support/diag_macros.def"
 
-#define DIAG_FORMAT_ARGS(msg) va_list ap; va_start(ap, fmt); String msg = vformat(fmt, ap); va_end(ap)
+module ftlc.base;
+
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
+
+#define DIAG_FORMAT_ARGS(msg) va_list ap; __builtin_va_start(ap, fmt); String msg = vformat(fmt, ap); __builtin_va_end(ap)
 #define DIAG_ENTRIES(name, P, A)                                                                             \
     void name##_printf(FTL_DIAG_UNPAREN P const char* fmt, ...) {                                            \
         va_list ap;                                                                                          \
-        va_start(ap, fmt);                                                                                   \
+        __builtin_va_start(ap, fmt);                                                                                   \
         Message m{fmt, &ap, {}};                                                                             \
         name##_text(FTL_DIAG_UNPAREN A m);                                                                   \
-        va_end(ap);                                                                                          \
+        __builtin_va_end(ap);                                                                                          \
     }                                                                                                        \
     void name##_fmt(FTL_DIAG_UNPAREN P const char* fmt, InitList<FmtArg> args) {                             \
         name##_text(FTL_DIAG_UNPAREN A Message{fmt, nullptr, args});                                         \
@@ -24,8 +27,6 @@
     void name(FTL_DIAG_UNPAREN P const char* fmt) { name##_printf(FTL_DIAG_UNPAREN A fmt); }
 
 namespace Ftl {
-
-namespace {
 
 DiagState global_diag_state = [] {
     DiagState s;
@@ -231,9 +232,9 @@ void drain(bool final) {
 
 void drain_at_exit() { drain(true); }
 
-const int drain_signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL, SIGINT, SIGTERM, SIGHUP};
+const int drain_signals[] = {Sys::SigSegv, Sys::SigBus, Sys::SigAbrt, Sys::SigFpe, Sys::SigIll, Sys::SigInt, Sys::SigTerm, Sys::SigHup};
 void drain_on_signal(int sig) {
-    for (int s : drain_signals) signal(s, SIG_DFL);
+    for (int s : drain_signals) signal(s, Sys::SigDfl);
 #if !defined(__wasi__)
     alarm(2);
 #endif
@@ -243,7 +244,7 @@ void drain_on_signal(int sig) {
 void drain_at_signal() {
     for (int s : drain_signals) {
         struct sigaction old {};
-        if (sigaction(s, nullptr, &old) == 0 && old.sa_handler == SIG_DFL && !(old.sa_flags & SA_SIGINFO))
+        if (sigaction(s, nullptr, &old) == 0 && Sys::handler(old) == Sys::SigDfl && !(old.sa_flags & Sys::SaSiginfo))
             signal(s, drain_on_signal);
     }
 }
@@ -306,8 +307,6 @@ void finish_at_limit() {
     diag_finish();
 }
 
-}
-
 void diag_drain_held() { drain(true); }
 
 thread_local jmp_buf* recover_jmp = nullptr;
@@ -324,8 +323,8 @@ String diag_where(SrcLoc loc) {
     return String(file) + ":" + std::to_string(line);
 }
 const char* diag_file() { return input_path; }
-void set_line_map(const Vec<LineMapEntry>* map) { line_map = map; }
-void diag_set_line_marks(const Vec<LineMark>* marks) { line_marks = marks; }
+void set_line_map(const Vec<LineMapEntry>* map) { line_map = map, ++Accel::line_marks_generation; }
+void diag_set_line_marks(const Vec<LineMark>* marks) { line_marks = marks, ++Accel::line_marks_generation; }
 const LineMapEntry* line_map_find(const Vec<LineMapEntry>* map, u32 line) {
     if (!map) return nullptr;
     auto after = [](u32 l, const LineMapEntry& e) { return l < e.first; };
@@ -649,7 +648,7 @@ void diag_summary() {
     fix_hint(out);
     out += '\n';
     if (d.warning_errors)
-        out += String(s.bold) + "ftlc: " + s.reset + (d.werror ? "all" : "some")
+        out += String(s.bold) + "mcxx: " + s.reset + (d.werror ? "all" : "some")
             + " warnings being treated as errors\n";
     put_stderr(out);
     d.printed = 0;
@@ -702,7 +701,6 @@ static void warning_text(Warn w, SrcLoc loc, const Message& m) {
 }
 DIAG_ENTRIES(warning, (Warn w, SrcLoc loc,), (w, loc,))
 
-namespace {
 struct WorkerFatal {
     Mutex mu;
     Atomic<bool> any{false};
@@ -713,7 +711,6 @@ struct WorkerFatal {
 WorkerFatal& worker_fatal_state() {
     static WorkerFatal w;
     return w;
-}
 }
 void worker_fatal(const SrcLoc* loc, const char* msg) {
     WorkerFatal& w = worker_fatal_state();
@@ -741,11 +738,11 @@ void report_worker_fatal() {
 [[noreturn]] static void internal_error(StringView what) {
     diag_drain_held();
     std::fprintf(stderr,
-                 "ftlc: internal compiler error: %.*s\nThis is a bug in FTLC. Report it: https://rysana.com/ftlc/issues\n",
+                 "mcxx: internal compiler error: %.*s\nThis is a bug in mcxx. Report it: https://github.com/mcpp-community/mcxx/issues\n",
                  int(what.size()), what.data());
     if constexpr (host_is_experimental)
-        std::fprintf(stderr, "experimental: FTLC on %s is not yet tested like x86-64 Linux; "
-                             "see https://rysana.com/ftlc\n",
+        std::fprintf(stderr, "experimental: mcxx on %s is not yet tested like x86-64 Linux; "
+                             "see https://github.com/mcpp-community/mcxx\n",
                      experimental_host_name);
     std::fflush(nullptr);
     _exit(4);
@@ -889,3 +886,5 @@ void Suggester::consider(const char* cand, usize n, int bias) {
 }
 
 }
+
+}  // extern "C++"

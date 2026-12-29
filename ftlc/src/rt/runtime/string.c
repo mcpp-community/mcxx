@@ -449,7 +449,7 @@ __attribute__((noinline)) unsigned long __ftl_hash_heap(struct __ftl_string* s) 
   memcpy(b, s->p, (unsigned long)n);
   return __ftl_shash3(b[0], b[1], b[2] | (unsigned long)n << 56);
 }
-__attribute__((noinline)) unsigned long __ftl_str_hash(struct __ftl_string* s) {
+unsigned long __ftl_str_hash(struct __ftl_string* s) {
   if (((signed char*)s)[23] >= 0) {
     const unsigned long* w = (const unsigned long*)s;
     return __ftl_shash3(w[0], w[1], w[2]);

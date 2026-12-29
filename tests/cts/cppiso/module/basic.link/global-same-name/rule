@@ -1,0 +1,1 @@
+A module's function does not clash with a global one of the same name in a unit outside it.

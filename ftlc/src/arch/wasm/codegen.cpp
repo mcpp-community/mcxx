@@ -1,21 +1,19 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "arch/wasm/wasm.h"
-#include "arch/wasm/eh.h"
-#include "arch/wasm/structure.h"
-#include "arch/wasm/locals.h"
+module ftlc.codegen;
 
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+import std.compat;
+
+#if defined(FTL_ARCH_WASM32) || defined(FTL_ARCH_WASM64)
+
+extern "C++" {
 
 namespace Ftl::Backend {
 
 using namespace IR;
 using namespace Wasm;
 
-namespace {
 thread_local const char* codegen_fn = "?";
 
 [[nodiscard]] ValType val_type(Ty t) {
@@ -1484,8 +1482,6 @@ void generate(Function* f, const Module& m, FuncCode& out) {
     FuncGen(*f, m, out).run();
 }
 
-}
-
 namespace Wasm {
 Sig sig_of(const Function& f) {
     Sig s;
@@ -1625,3 +1621,7 @@ void Executable::write(const char* path) {
 }
 
 }
+
+}  // extern "C++"
+
+#endif

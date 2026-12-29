@@ -1,13 +1,14 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+module ftlc.ir;
+
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
 
 namespace Ftl::IR {
-namespace {
 
 constexpr i64 co_state_offset = 24;
 constexpr i64 co_frame_align = 16;
@@ -536,8 +537,6 @@ void forward_invariant_locals(Function& f) {
     rep.apply(f, true);
 }
 
-}
-
 bool split_coroutines(Module& m, int level) {
     if (!m.coroutines) return false;
     const Function* marker = nullptr;
@@ -613,3 +612,5 @@ bool split_coroutines(Module& m, int level) {
 }
 
 }
+
+}  // extern "C++"

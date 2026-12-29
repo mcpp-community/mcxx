@@ -1,0 +1,1 @@
+A using-directive of a module applies to importers only if it is exported.

@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "plugin/plugin.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 //@names-reported (the library image's name filter: names it reports or compares, never looks up)
 namespace Ftl::ExplainStd {
@@ -230,3 +234,5 @@ void explain(const Diag& d, Explain& e) {
 
 }
 //@end
+
+}  // extern "C++"

@@ -1,0 +1,36 @@
+# Apache License 2.0, see LICENSE-APACHE
+# Copyright (c) 2026 mcpp-community
+
+[package]
+name    = "mkimage"
+version = "0.0.1.053"
+
+[language]
+standard = "c++23"
+
+[dependencies]
+mkembed = { path = "../mkembed", tools = ["mkembed"] }
+
+[build]
+# The lexer and the layers below it (tools/sources.sh lex), with the image builder they keep for this tool.
+sources      = [
+    "../../ftlc/src/ftlc.base.cppm",
+    "../../ftlc/src/ftlc.lex.cppm",
+    "../../ftlc/src/targets.cppm",
+    "../../modules/sys/*.cppm",
+    "../../modules/accel/modules/line_marks.cppm",
+    "../../modules/accel/modules/positions.cppm",
+    "../../ftlc/src/support/*.cppm",
+    "../../ftlc/src/support/*.cpp",
+    "../../ftlc/src/lex/*.cppm",
+    "../../ftlc/src/lex/*.cpp",
+    "../../ftlc/src/plugin/plugin.cppm",
+    "../../ftlc/src/plugin/plugin.cpp",
+    "../../ftlc/src/tools/mkimage.cpp",
+]
+include_dirs = ["../../ftlc/src"]
+cxxflags     = ["-w", "-DFTLC_MKIMAGE", "-DFTL_ARCH_X64", "-DFTL_OS_LINUX"]
+
+[targets.mkimage]
+kind = "bin"
+main = "../../ftlc/src/tools/mkimage.cpp"

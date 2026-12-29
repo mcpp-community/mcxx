@@ -1280,7 +1280,7 @@ template <class E, bool = is_enum_v<E>> struct __ftl_underlying {};
 template <class E> struct __ftl_underlying<E, true> { using type = __underlying_type(E); };
 template <class E> struct underlying_type : __ftl_underlying<E> {};
 template <class E> using underlying_type_t = __underlying_type(E);
-template <class E> constexpr auto to_underlying(E e) { return static_cast<__underlying_type(E)>(e); }
+template <class E> constexpr underlying_type_t<E> to_underlying(E e) noexcept { return static_cast<underlying_type_t<E>>(e); }
 //@section type_traits functional
 template <class T> struct reference_wrapper;
 template <class T> struct unwrap_reference { using type = T; };

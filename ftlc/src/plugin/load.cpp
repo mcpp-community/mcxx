@@ -1,21 +1,12 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "plugin/load.h"
-#include "plugin/plugin.h"
-#include "front/parser_impl.h"
+module ftlc.front;
 
-#include "support/track.h"
+import std.compat;
+import ftlc.sys;
 
-#include <dirent.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
-#include <cerrno>
-#include <cstdarg>
-#include <cstdio>
-#include <cstring>
+extern "C++" {
 
 namespace Ftl {
 Vec<String> load_deps;
@@ -72,13 +63,11 @@ String Plugin::project(StringView name) {
     return r;
 }
 
-namespace {
 bool plain_identifier(StringView s) {
     if (s.empty() || (s[0] >= '0' && s[0] <= '9')) return false;
     for (char c : s)
         if (!is_ident_char(c)) return false;
     return !is_c_cxx_keyword(s);
-}
 }
 
 String Plugin::field_name(StringView key) { return plain_identifier(key) ? String(key) : project(key); }
@@ -99,7 +88,6 @@ StringView Plugin::trim(StringView s) {
     return s;
 }
 
-namespace {
 const char* float_text(StringView text, char (&buf)[64], String& big) {
     if (!text.empty() && text[0] == '+') text.remove_prefix(1);
     if (text.size() < sizeof buf && !std::memchr(text.data(), '_', text.size())) {
@@ -132,7 +120,6 @@ bool parse_floating(StringView text, F* out) {
     *out = v;
     return float_in_range(text, v - v != 0, v == 0);
 }
-}
 
 bool Plugin::parse_double(StringView text, f64* out) { return parse_floating(text, out); }
 bool Plugin::parse_float(StringView text, f32* out) { return parse_floating(text, out); }
@@ -150,8 +137,6 @@ int Plugin::parse_number(StringView v, bool* neg, u64* mag, bool* is_float) {
     return 1;
 }
 
-namespace {
-
 struct LoadFile {
     String path;
     String bytes;
@@ -160,15 +145,15 @@ struct LoadFile {
 bool load_file_exists(const String& p) {
     Track::probe(p);
     struct stat st;
-    return ::stat(p.c_str(), &st) == 0 || (errno != ENOENT && errno != ENOTDIR);
+    return ::stat(p.c_str(), &st) == 0 || (Sys::error() != Sys::ENoEnt && Sys::error() != Sys::ENotDir);
 }
 
 constexpr usize load_max_bytes = usize{1} << 31;
 
 const char* load_errno(int e) {
-    if (e == ELOOP) return "too many levels of symbolic links";
-    if (e == EACCES) return "permission denied";
-    if (e == ENOENT) return "no such file";
+    if (e == Sys::ELoop) return "too many levels of symbolic links";
+    if (e == Sys::EAcces) return "permission denied";
+    if (e == Sys::ENoEnt) return "no such file";
     return std::strerror(e);
 }
 const char* read_load_file(const String& path, String& out) {
@@ -176,10 +161,10 @@ const char* read_load_file(const String& path, String& out) {
     struct stat st;
     const char* why = nullptr;
     int fd = -1;
-    if (::stat(path.c_str(), &st) != 0) why = load_errno(errno);
-    else if (S_ISREG(st.st_mode) && (fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0)
-        why = load_errno(errno);
-    else if (fd >= 0 && ::fstat(fd, &st) != 0) why = load_errno(errno);
+    if (::stat(path.c_str(), &st) != 0) why = load_errno(Sys::error());
+    else if (S_ISREG(st.st_mode) && (fd = ::open(path.c_str(), Sys::ORdOnly | Sys::ONonblock | Sys::OCloexec)) < 0)
+        why = load_errno(Sys::error());
+    else if (fd >= 0 && ::fstat(fd, &st) != 0) why = load_errno(Sys::error());
     if (why) return why;
     if (S_ISDIR(st.st_mode)) why = "it is a directory";
     else if (S_ISFIFO(st.st_mode)) why = "it is a FIFO (named pipe), not a regular file";
@@ -199,8 +184,8 @@ const char* read_load_file(const String& path, String& out) {
                 out.resize(min(n * 2, load_max_bytes + 1));
             }
             ssize_t k = ::read(fd, out.data() + n, out.size() - n);
-            if (k < 0 && errno == EINTR) continue;
-            if (k < 0) why = load_errno(errno);
+            if (k < 0 && Sys::error() == Sys::EIntr) continue;
+            if (k < 0) why = load_errno(Sys::error());
             if (k <= 0) break;
             n += usize(k);
         }
@@ -208,8 +193,6 @@ const char* read_load_file(const String& path, String& out) {
     if (fd >= 0) ::close(fd);
     out.resize(why ? 0 : n);
     return why;
-}
-
 }
 
 bool is_load_pattern(StringView p) { return p.find_first_of("*?") != StringView::npos; }
@@ -298,8 +281,6 @@ Vec<String> glob_pattern(const String& base, StringView pattern, Vec<String>& di
     sort_unique(out);
     return out;
 }
-
-namespace {
 
 using Plugin::DK;
 using Plugin::field_name;
@@ -421,9 +402,9 @@ struct Loader {
     }
     [[noreturn]] __attribute__((format(printf, 3, 4))) void fail(u32 off, const char* fmt, ...) const {
         va_list ap;
-        va_start(ap, fmt);
+        __builtin_va_start(ap, fmt);
         String buf = vformat(fmt, ap);
-        va_end(ap);
+        __builtin_va_end(ap);
         String msg = path.empty() && root.empty() ? buf : "in " + path_text() + column_note() + ": " + buf;
         fail_at(off, msg);
     }
@@ -470,7 +451,7 @@ struct Loader {
     static bool plain_char(Type* t) { return t->kind == TypeKind::Char && t->chr == 0 && t->alt == 0; }
     Type* field_type(Type* t, const char* name, u32* off) {
         const Field* f = parser.find_field(t, interner().intern(name), off);
-        if (!f) type_fail("loading a '" + Types::display(t) + "' is not supported by FTLC yet");
+        if (!f) type_fail("loading a '" + Types::display(t) + "' is not supported by mcxx yet");
         return f->ty;
     }
     Type* elem_of(Type* t, TC c) {
@@ -499,7 +480,7 @@ struct Loader {
             case TypeKind::UInt:
             case TypeKind::Long:
             case TypeKind::ULong:
-                if (t->bitw) type_fail("loading a _BitInt is not supported by FTLC yet");
+                if (t->bitw) type_fail("loading a _BitInt is not supported by mcxx yet");
                 return t->is_enum ? TC::Enum : TC::Int;
             case TypeKind::Float:
             case TypeKind::Double: return TC::Float;
@@ -539,7 +520,7 @@ struct Loader {
         if (!sd->complete) type_fail("incomplete type '" + shown() + "'");
         if (sd->polymorphic) type_fail("'" + shown() + "' has virtual functions (not an aggregate)");
         if (!sd->bases.empty() || sd->lib_base)
-            type_fail("'" + shown() + "' has base classes (loading a class with bases is not supported by FTLC yet)");
+            type_fail("'" + shown() + "' has base classes (loading a class with bases is not supported by mcxx yet)");
         if (sd->hidden_fields) type_fail("'" + shown() + "' has private or protected members (not an aggregate)");
         if (parser.has_user_ctor(t)) type_fail("'" + shown() + "' has user-declared constructors (not an aggregate)");
         return TC::Struct;
@@ -889,7 +870,7 @@ struct Loader {
                 if (!parser.softly([&] { return parser.field_init(f, st), true; }))
                     type_fail(
                         "the default member initializer of '" + String(interner().name(f.name))
-                        + "' cannot be evaluated alone (does it name other members? that is not supported by FTLC yet)"
+                        + "' cannot be evaluated alone (does it name other members? that is not supported by mcxx yet)"
                     );
                 inits_ok.push_back(&f);
             }
@@ -1409,8 +1390,8 @@ struct Loader {
         usize dot = file->path.rfind('.'), slash = file->path.rfind('/');
         bool ext = dot != String::npos && (slash == String::npos || dot > slash) && dot + 1 < file->path.size();
         if (ext && (!arr || (arr == t && !bytes)))
-            type_fail("no plugin of this ftlc reads '" + file->path.substr(dot) + "' files: without one a file loads only "
-                      "as bytes, not as '" + Types::display(t) + "' (FTLC built with plugins reads .json, .csv and .toml)");
+            type_fail("no plugin of this mcxx reads '" + file->path.substr(dot) + "' files: without one a file loads only "
+                      "as bytes, not as '" + Types::display(t) + "' (mcxx built with plugins reads .json, .csv and .toml)");
         if (!arr || (arr == t && !bytes))
             type_fail(
                 "a binary file loads into a byte array, std::array / std::span of bytes or std::string_view, "
@@ -1746,4 +1727,5 @@ Var* Parser::load_variable(u32 name, Type* ty, bool is_auto, bool is_const, SrcL
 }
 
 }
-}
+
+}  // extern "C++"

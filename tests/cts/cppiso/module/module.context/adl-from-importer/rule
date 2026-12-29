@@ -1,0 +1,1 @@
+A module's template finds an importer's function by argument-dependent lookup.

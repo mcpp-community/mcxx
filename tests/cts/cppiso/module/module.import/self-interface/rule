@@ -1,0 +1,1 @@
+A module interface unit does not import its own module.

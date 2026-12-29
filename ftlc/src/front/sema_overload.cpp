@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -104,11 +108,6 @@ SrcLoc Parser::use_site(SrcLoc loc) const {
     if (last != Tok::RParen && !(last == Tok::RBrace && site_kind_ == Site::Ctor)) return site_loc_;
     return at(site_kind_ == Site::Ctor ? p - 1 : open_of(p - 1));
 }
-
-namespace {
-
-static bool has_this(const Func* f) { return f->cls && !f->is_static; }
-static usize sret_count(const Func* f) { return f->ty->base->is_aggregate() ? 1 : 0; }
 
 void Parser::named_fn(Func* f) {
     if (!w_unused_fn_ || f->runtime || !no_odr_use_fn_ || no_odr_use_fn_ != fn_) return;
@@ -446,9 +445,40 @@ void Parser::add_sret_param(Type*& fty, Vec<Var*>& params, const Type* shared) {
     fty->params.insert(fty->params.begin(), r->ty);
 }
 
+// A system header declares under its new name what a macro renamed before it, as `#define umask my_umask` does: a
+// function of its own with the library function's type, for the program to define.
+bool Parser::declare_renamed_library(u32 name, SrcLoc loc) {
+    if (name < table_.size() && !table_[name].empty()) return false;
+    for (auto [macro, to] : lx_.renames) {
+        if (to != name) continue;
+        const Entry* e = lookup(macro);
+        if (!e || e->kind != EntryKind::Func || !static_cast<Func*>(e->p)->runtime) continue;
+        Func *first = nullptr, *last = nullptr;
+        for (Func* lib = static_cast<Func*>(e->p); lib; lib = lib->next_overload) {
+            Func* f = arena().make<Func>(*lib);
+            f->name = name, f->ns = 0, f->id = -1, f->loc = loc;
+            f->body = nullptr, f->lazy = nullptr, f->link = nullptr, f->next_overload = nullptr;
+            f->runtime = f->c_runtime = f->hides_rt = f->referenced = f->queued = f->view_kept = false;
+            f->declared_inline = f->always_inline = false;
+            f->own_entry = true;
+            f->extern_c = cxx();
+            f->c_linkage = unit_langs_ ? (cxx() ? 2 : 1) : 0;
+            prog_.funcs.push_back(f);
+            (last ? last->next_overload : first) = f, last = f;
+        }
+        usize sv_scopes = exchange(scopes_.n, 1);
+        u32 sv_ns = exchange(cur_ns_, 0);
+        declare(name, EntryKind::Func, first, 0, loc);
+        cur_ns_ = sv_ns, scopes_.n = sv_scopes;
+        return true;
+    }
+    return false;
+}
+
 Func* Parser::declare_func(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& params) {
     Func* f = declare_func_impl(name, ty, loc, params);
     f->set_pack_syms(packs_of(ty));
+    if (!fragment_only_.empty() && !depth()) declared_again(f);
     return f;
 }
 
@@ -456,6 +486,10 @@ void Parser::note_fn_view(Func* f, u32 sym, SrcLoc loc, bool first) {
     note_fn_place(sym, loc);
     if (!view_filter_ || !cxx() || f->cls || in_runtime() || f->runtime || ((f->extern_c || f->c_linkage) && !decl_internal_)) return;
     if (first && (depth() != 0 || class_body_depth_ || cur_class_)) return;
+    if (module_state_.exports) {
+        tu_view_decls_[f].push_back({view_all, 0});
+        return;
+    }
     if (FnPlace& p = fn_places_[sym]; p.unit != ~0u) {
         if (first) fn_pending_.push_back({f, p.pending}), p.pending = u32(fn_pending_.size());
         return;
@@ -511,6 +545,7 @@ static bool replaces_library(const Type* lib, const Type* own) {
 
 Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& params) {
     note_overload_decl(name);
+    note_global(name);
     if (!in_runtime() && ty && ty->kind == TypeKind::Func) {
         static const u32 iter_move = interner().intern("iter_move");
         if (name == iter_move) lib_redirects_ |= 2;
@@ -731,6 +766,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                     fatal(loc, "functions that differ only in their return type cannot be overloaded ('{}' and '{}')",
                           Types::display(f->ty->base), Types::display(ty->base));
                 }
+                if (!depth()) check_export_redeclaration(f, name, loc);
                 set_defaults(f, params);
                 if (!force_global_) f->hidden_in = nullptr;
                 if (tu_main_lines_ && !in_runtime()) {
@@ -763,12 +799,16 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
     }
     if (f) set_defaults(f, params), tu_funcs_.insert(f), note_fn_view(f, name, loc);
     else if (f = make(); block_fn_decl_ && cxx() && !in_runtime() && !f->extern_c && !lib_set) {
+        if (u32 owner = module_owner()) attached_.emplace(f, owner);
         unit_hidden_funcs_[name].push_back(f);
         return f;
     }
     if (tu_main_lines_ && cxx() && depth() == 0 && !cur_class_ && !in_runtime() && !collecting_ && !force_global_
         && in_tu_main(loc) && !in_group_header(loc))
         tu_main_funcs_.push_back({name, f});
+    if (exporting()) exported_.insert(f);
+    if (u32 owner = module_owner()) attached_.emplace(f, owner);
+    note_fragment_decl(f, loc);
     f->hides_rt = lib_set;
     if (!lx_.asm_labels.empty() || f->extern_c || (unit_langs_ && f->c_linkage == 1)) [[unlikely]] {
         u32 label = asm_label(name, loc);
@@ -2819,6 +2859,7 @@ bool Parser::operands_better(Func* x, Func* y, Expr* l, Expr* r) {
 }
 
 Expr* Parser::default_arg(Func* f, u32 pos, SrcLoc use) {
+    InModule context(*this, pos, f->runtime);  // [basic.lookup]: the names where it was declared
     SavedState st = save();
     SavedSite sv = enter_site(f->is_ctor ? Site::Ctor : Site::Call, st.pos_, use);
     push_floor_scope();
@@ -5349,4 +5390,5 @@ Expr* Parser::user_conversion(Expr* e, Type* to, bool direct) {
 }
 
 }
-}
+
+}  // extern "C++"

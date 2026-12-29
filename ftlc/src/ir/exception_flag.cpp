@@ -1,14 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-
-namespace {
 
 enum Known : u8 { Top = 0, Clear = 1, Set = 2, Unknown = 3 };
 Known meet(Known a, Known b) { return a == Top ? b : b == Top ? a : a == b ? a : Unknown; }
@@ -222,8 +221,6 @@ bool only_accessed(const Function& f, i64 g) {
     return loads;
 }
 
-}
-
 bool fold_exception_flag(const Module& m, Function& f) {
     if (f.blocks.empty() || (m.exc_flag < 0 && !m.lazy_guards)) return false;
     bool any = false;
@@ -241,3 +238,5 @@ bool fold_exception_flag(const Module& m, Function& f) {
 }
 
 }
+
+}  // extern "C++"

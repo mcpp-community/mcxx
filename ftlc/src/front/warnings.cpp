@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -978,7 +982,6 @@ void Parser::check_infinite_recursion(Func* f, Stmt* body) {
     warning(Warn::InfiniteRecursion, f->loc, "'{}' calls itself on every path and never returns", n);
 }
 
-namespace {
 bool expr_mentions(const Expr* e, const Var* v) {
     if (!e) return false;
     if (e->kind == ExprKind::Var && e->var == v) return true;
@@ -1043,7 +1046,6 @@ int first_use(const Expr* e, const Var* v, const Expr** read) {
     for (const Expr* a : e->cargs())
         if (int r = first_use(a, v, read)) return r;
     return UseNone;
-}
 }
 
 void Parser::check_uninitialized(Func* f, Stmt* body) {
@@ -1579,7 +1581,6 @@ void Parser::check_value_params(Func* f, usize name_at) {
     }
 }
 
-namespace {
 String tok_text(const Vec<Token>& t, usize a, usize b) {
     if (b + 1 >= t.size() || t[a].line != t[b].line) return "";
     if (t[b + 1].line == t[b].line) return diag_source_between(t[a].loc(), t[b + 1].loc());
@@ -1608,7 +1609,6 @@ bool plain_key(const Vec<Token>& t, usize a, usize b) {
 usize closing(const Vec<Token>& t, usize k, usize end) {
     usize c = bracket_close(t.data(), t.size(), k);
     return c < end && t[c].kind != Tok::Eof ? c : SIZE_MAX;
-}
 }
 
 static bool copy_observable(const Type* t, int depth) {
@@ -2231,7 +2231,6 @@ void report_inline_notes(const Program& prog, Vec<IR::InlineNote> notes) {
     }
 }
 
-namespace {
 u32 natural_size(const Vec<const Field*>& fs, u32* align_out) {
     u32 off = 0, al = 1;
     for (const Field* f : fs) {
@@ -2241,7 +2240,6 @@ u32 natural_size(const Vec<const Field*>& fs, u32* align_out) {
     }
     if (align_out) *align_out = al;
     return (off + al - 1) & ~(al - 1);
-}
 }
 
 void Parser::check_padding() {
@@ -2706,7 +2704,6 @@ void Parser::warn_format_security(const Vec<Expr*>& args, usize fmt, usize first
                 "format not a string literal and no format arguments");
 }
 
-namespace {
 void parse_fmt_length(StringView f, usize& i, FmtDirective& d) {
     auto at = [&](usize k) { return k < f.size() ? f[k] : '\0'; };
     d.len_at = i;
@@ -2749,7 +2746,6 @@ void parse_fmt_directive(StringView f, usize& i, FmtDirective& d) {
         digits(d.prec, d.prec_digits);
     }
     parse_fmt_length(f, i, d);
-}
 }
 
 void Parser::check_format(const Vec<Expr*>& args, usize fmt, usize first, bool scan) {
@@ -3214,3 +3210,5 @@ void Parser::warn_raii_declaration(Type* t, usize from) {
 }
 
 }
+
+}  // extern "C++"

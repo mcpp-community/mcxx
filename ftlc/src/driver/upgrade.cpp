@@ -1,34 +1,26 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#pragma once
-#include <signal.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#if !defined(__wasi__)
-#include <sys/utsname.h>
-#endif
+module ftlc.driver;
 
-#include <unistd.h>
+import std.compat;
+import ftlc.sys;
+import :version;
 
-#include "driver/cache.cpp"
-#include "driver/semver.h"
-#include "support/diag.h"
-#include "support/sha256.h"
-#include "version.h"
+extern "C++" {
 
 namespace Ftl {
 
-inline String experimental_host(bool color) {
-    return String(color ? "\x1b[1;33m" : "") + "experimental:" + (color ? "\x1b[0m" : "") + " FTLC on "
-           + experimental_host_name + " is not yet tested like x86-64 Linux; see https://rysana.com/ftlc\n";
+String experimental_host(bool color) {
+    return String(color ? "\x1b[1;33m" : "") + "experimental:" + (color ? "\x1b[0m" : "") + " mcxx on "
+           + experimental_host_name + " is not yet tested like x86-64 Linux; see https://github.com/mcpp-community/mcxx\n";
 }
 
 }
 
 namespace Ftl::Upgrade {
 
-inline constexpr const char* site = "https://rysana.com/ftlc/";
+inline constexpr const char* site = "https://github.com/mcpp-community/mcxx/";
 
 struct Style {
     const char *bold, *dim, *head, *good, *red, *reset;
@@ -42,15 +34,15 @@ inline int fail(const char* fmt, const String& a = {}, const String& b = {}) {
     char buf[2048];
     std::snprintf(buf, sizeof buf, fmt, a.c_str(), b.c_str());
     String m = buf;
-    if (!m.contains("ftlc is unchanged")) m.insert(min(m.find('\n'), m.size()), ": ftlc is unchanged");
+    if (!m.contains("mcxx is unchanged")) m.insert(min(m.find('\n'), m.size()), ": mcxx is unchanged");
     Style s = style();
-    std::fprintf(stderr, "%sftlc:%s %serror:%s upgrade: %s\n", s.bold, s.reset, s.red, s.reset, m.c_str());
+    std::fprintf(stderr, "%smcxx:%s %serror:%s upgrade: %s\n", s.bold, s.reset, s.red, s.reset, m.c_str());
     return 1;
 }
 
-inline constexpr const char* usage_args = "ftlc upgrade [<version>] [--check] [--force]";
+inline constexpr const char* usage_args = "mcxx upgrade [<version>] [--check] [--force]";
 
-inline int help() {
+int help() {
     Style s = style();
     std::printf("%sUsage:  %s%s\n"
                 "  install the newest release, or <version> (newer or older)\n"
@@ -64,7 +56,7 @@ inline int help() {
 
 inline int usage_error(const char* arg, const char* what = "unknown argument") {
     Style s = style();
-    std::fprintf(stderr, "%sftlc:%s %serror:%s upgrade: %s '%s'\n\n%sUsage:%s  %s   (see %sftlc upgrade --help%s)\n",
+    std::fprintf(stderr, "%smcxx:%s %serror:%s upgrade: %s '%s'\n\n%sUsage:%s  %s   (see %smcxx upgrade --help%s)\n",
                  s.bold, s.reset, s.red, s.reset, what, arg, s.bold, s.reset, usage_args, s.bold, s.reset);
     return 2;
 }
@@ -87,16 +79,16 @@ inline int parse(int argc, char** argv, bool& check, bool& force, const char*& w
 inline char pending[4096];
 inline volatile pid_t child = 0;
 inline void on_signal(int s) {
-    if (pid_t c = child; c > 0) kill(c, SIGKILL), waitpid(c, nullptr, 0);
+    if (pid_t c = child; c > 0) kill(c, Sys::SigKill), waitpid(c, nullptr, 0);
     if (pending[0]) unlink(pending);
-    signal(s, SIG_DFL);
+    signal(s, Sys::SigDfl);
     raise(s);
 }
 
 inline String find_tool(const char* name) {
     const char* path = std::getenv("PATH");
     for (StringView d : split(path ? path : "", ':'))
-        if (String f = String(d) + "/" + name; d.starts_with('/') && access(f.c_str(), X_OK) == 0) return f;
+        if (String f = String(d) + "/" + name; d.starts_with('/') && access(f.c_str(), Sys::XOk) == 0) return f;
     return {};
 }
 
@@ -107,24 +99,24 @@ inline int run_child(const String& file, const Vec<String>& args, String* out = 
     for (const String& a : args) av.push_back(const_cast<char*>(a.c_str()));
     av.push_back(nullptr);
     sigset_t both, old;
-    sigemptyset(&both), sigaddset(&both, SIGINT), sigaddset(&both, SIGTERM);
-    sigprocmask(SIG_BLOCK, &both, &old);
+    sigemptyset(&both), sigaddset(&both, Sys::SigInt), sigaddset(&both, Sys::SigTerm);
+    sigprocmask(Sys::SigBlock, &both, &old);
     std::fflush(nullptr);
     pid_t pid = fork();
     if (pid == 0) {
-        signal(SIGINT, SIG_DFL), signal(SIGTERM, SIG_DFL);
+        signal(Sys::SigInt, Sys::SigDfl), signal(Sys::SigTerm, Sys::SigDfl);
         if (out) dup2(pipe_fd[1], 1), close(pipe_fd[0]), close(pipe_fd[1]);
-        sigprocmask(SIG_SETMASK, &old, nullptr);
+        sigprocmask(Sys::SigSetMask, &old, nullptr);
         alarm(600);
         execv(file.c_str(), av.data());
         _exit(127);
     }
     child = pid;
-    sigprocmask(SIG_SETMASK, &old, nullptr);
+    sigprocmask(Sys::SigSetMask, &old, nullptr);
     if (out) close(pipe_fd[1]);
     int ws = 0;
     while (pid > 0 && waitpid(pid, &ws, 0) < 0)
-        if (errno != EINTR) break;
+        if (Sys::error() != Sys::EIntr) break;
     child = 0;
     if (out) {
         char buf[64];
@@ -163,12 +155,12 @@ inline int fetch_failed(int status, const char* tool, const String& url) {
     if (not_found(status, tool) && http_status == 404)
         return fail(url.ends_with("/latest.txt") ? "the server has no release list at %s" : "the server has no %s", url);
     if (not_found(status, tool))
-        return fail("the server returned an error for %s: ftlc is unchanged; try again later", url);
+        return fail("the server returned an error for %s: mcxx is unchanged; try again later", url);
     bool connection = tool[0] == 'c' ? status == 6 || status == 7 || status == 28 : status == 4;
     return fail(connection ? "cannot reach %s (no network?)" : "cannot download %s", url);
 }
 
-inline int main(int argc, char** argv) {
+int main(int argc, char** argv) {
     bool check = false, force = false;
     const char* wanted = nullptr;
     if (int e = parse(argc, argv, check, force, wanted)) return e;
@@ -178,15 +170,15 @@ inline int main(int argc, char** argv) {
     String host = String(machine == "x86_64" ? "x64" : machine == "aarch64" || machine == "arm64" ? "a64" : machine)
                   + "-" + (system == "Linux" ? "linux" : system == "Darwin" ? "macos" : String(system));
     if (host != target_name())
-        return fail("this ftlc compiles for %s but runs on %s: see https://rysana.com/ftlc", target_name(), host);
-    signal(SIGINT, on_signal), signal(SIGTERM, on_signal);
+        return fail("this mcxx compiles for %s but runs on %s: see https://github.com/mcpp-community/mcxx", target_name(), host);
+    signal(Sys::SigInt, on_signal), signal(Sys::SigTerm, on_signal);
     const char* tool = "";
     auto get = [&](const String& url, String& text) {
         String file = temp_root() + "/ftlc-upgrade-XXXXXX";
         int fd = mkstemp(file.data());
         if (fd < 0) return fail("cannot create a temporary file in %s", temp_root()), -2;
         close(fd);
-        int got = fetch(url, file, 64 << 10, tool);
+        int got = fetch(url, file, 64 << 10, tool, true);  // (a release's files are redirected)
         if (got == 0) read_regular_file(file, text);
         unlink(file.c_str());
         return got;
@@ -194,7 +186,7 @@ inline int main(int argc, char** argv) {
     String version = wanted ? wanted : "", now = ftlc_public_version;
     Style s = style();
     if (!wanted) {
-        String url = String(site) + "latest.txt", text;
+        String url = String(site) + "releases/latest/download/latest.txt", text;
         int got = get(url, text);
         if (got == -2) return 1;
         if (got) return fetch_failed(got, tool, url);
@@ -202,15 +194,15 @@ inline int main(int argc, char** argv) {
         if (!release_version(version)) return fail("%s is not a version", url);
         int order = Semver::compare(version, now);
         if (order == 0 && !force)
-            return std::printf("ftlc %s%s%s is up to date\n", s.bold, now.c_str(), s.reset), 0;
+            return std::printf("mcxx %s%s%s is up to date\n", s.bold, now.c_str(), s.reset), 0;
         if (order < 0 && !force)
-            return std::printf("ftlc %s%s%s is newer than the latest release, %s%s%s: nothing to do "
-                               "(ftlc upgrade %s installs it)\n",
+            return std::printf("mcxx %s%s%s is newer than the latest release, %s%s%s: nothing to do "
+                               "(mcxx upgrade %s installs it)\n",
                                s.bold, now.c_str(), s.reset, s.dim, version.c_str(), s.reset, version.c_str()), 0;
     } else if (version == now && !force && !check)
-        return std::printf("ftlc %s%s%s %sis installed%s already (--force installs it again)\n", s.bold, now.c_str(),
+        return std::printf("mcxx %s%s%s %sis installed%s already (--force installs it again)\n", s.bold, now.c_str(),
                            s.reset, s.good, s.reset), 0;
-    String base = String(site) + "releases/" + version + "/", sums, want, asset = "ftlc-" + host;
+    String base = String(site) + "releases/download/" + version + "/", sums, want, asset = "mcxx-" + host;
     int got = get(base + "checksums.txt", sums);
     if (got == -2) return 1;
     if (got && not_found(got, tool) && http_status == 404) return fail("no release %s", version);
@@ -225,9 +217,9 @@ inline int main(int argc, char** argv) {
         rest.remove_prefix(min(e + 1, rest.size()));
     }
     if (want == "-") return fail("%s is not a checksum list (two lines for %s)", base + "checksums.txt", asset);
-    if (want.empty()) return fail("%s has no ftlc for %s", version, host);
+    if (want.empty()) return fail("%s has no mcxx for %s", version, host);
     if (check) {
-        std::printf("ftlc %s%s%s %sis available%s for %s %s(this is %s)%s\n", s.bold, version.c_str(), s.reset, s.good,
+        std::printf("mcxx %s%s%s %sis available%s for %s %s(this is %s)%s\n", s.bold, version.c_str(), s.reset, s.good,
                     s.reset, host.c_str(), s.dim, now.c_str(), s.reset);
         if constexpr (host_is_experimental) std::fputs(experimental_host(*s.bold).c_str(), stdout);
         return 0;
@@ -237,11 +229,11 @@ inline int main(int argc, char** argv) {
     String self(exe, usize(std::max<ssize_t>(n, 0)));
     if (self.ends_with(" (deleted)")) self.clear();
     String dir = self.substr(0, self.rfind('/'));
-    constexpr const char* reinstall = "  curl -fsSL https://ftlc.sh | bash";
+    constexpr const char* reinstall = "  download it from https://github.com/mcpp-community/mcxx/releases";
     if (self.empty())
-        return fail("cannot find the running compiler's file: ftlc is unchanged; reinstall with\n%s", reinstall);
-    if (access(dir.c_str(), W_OK) != 0)
-        return fail("cannot write to %s: ftlc is unchanged; reinstall without sudo:\n%s", dir, reinstall);
+        return fail("cannot find the running compiler's file: mcxx is unchanged; reinstall with\n%s", reinstall);
+    if (access(dir.c_str(), Sys::WOk) != 0)
+        return fail("cannot write to %s: mcxx is unchanged; reinstall without sudo:\n%s", dir, reinstall);
     struct stat st{};
     if (stat(self.c_str(), &st) != 0) st.st_mode = 0755;
     String temp = dir + "/.ftlc-upgrade-XXXXXX", bytes, url = base + asset;
@@ -255,29 +247,31 @@ inline int main(int argc, char** argv) {
     }
     if (String sum = sha256_hex(bytes); sum != want) {
         unlink(temp.c_str());
-        return fail("the download's SHA-256 is %s, not %s as listed: ftlc is unchanged", sum, want);
+        return fail("the download's SHA-256 is %s, not %s as listed: mcxx is unchanged", sum, want);
     }
     if (chmod(temp.c_str(), st.st_mode & 07777) != 0 || rename(temp.c_str(), self.c_str()) != 0) {
-        String error = std::strerror(errno);
+        String error = std::strerror(Sys::error());
         unlink(temp.c_str());
         return fail("cannot replace %s: %s", self, error);
     }
-    std::printf("ftlc %s%s%s %sinstalled%s %s(was %s)%s\n\nWhat changed:   %shttps://rysana.com/ftlc/news%s\n", s.bold,
+    std::printf("mcxx %s%s%s %sinstalled%s %s(was %s)%s\n\nWhat changed:   %shttps://github.com/mcpp-community/mcxx/releases%s\n", s.bold,
                 version.c_str(), s.reset, s.good, s.reset, s.dim, now.c_str(), s.reset, s.head, s.reset);
     if constexpr (host_is_experimental) std::fputs(experimental_host(*s.bold).c_str(), stdout);
     return 0;
 }
 #else
-inline int main(int argc, char** argv) {
+int main(int argc, char** argv) {
     bool check = false, force = false;
     const char* wanted = nullptr;
     if (int e = parse(argc, argv, check, force, wanted)) return e;
 #if defined(__wasi__)
-    return fail("is not available in the WebAssembly ftlc: download the new ftlc from https://rysana.com/ftlc");
+    return fail("is not available in the WebAssembly mcxx: download the new mcxx from https://github.com/mcpp-community/mcxx/releases");
 #else
-    return fail("is not available on Windows yet: download the new ftlc from https://rysana.com/ftlc");
+    return fail("is not available on Windows yet: download the new mcxx from https://github.com/mcpp-community/mcxx/releases");
 #endif
 }
 #endif
 
 }
+
+}  // extern "C++"

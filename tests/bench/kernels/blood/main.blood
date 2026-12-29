@@ -1,0 +1,231 @@
+// Apache License 2.0, see LICENSE-APACHE
+// Copyright (c) 2026 mcpp-community
+
+/// Five small workloads; each prints a checksum so that the builds can be checked against each other.
+namespace proj
+
+pub struct Lcg { s: u64 }
+
+pub fn Lcg.next(mut r: Lcg) -> u64 {
+    r.s = r.s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    r.s >> 33
+}
+
+@derive(Copy)
+pub struct Body { x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mass: f64 }
+
+const PI: f64 = 3.141592653589793
+const SOLAR_MASS: f64 = 4.0 * 3.141592653589793 * 3.141592653589793
+const DAYS: f64 = 365.24
+
+fn system_of_bodies() -> Vec<Body> {
+    let b: Vec<Body> = [
+        Body { x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, mass: SOLAR_MASS },
+        Body {
+            x: 4.84143144246472090230e+00, y: -1.16032004402742838500e+00, z: -1.03622044471123090180e-01,
+            vx: 1.66007664274403694200e-03 * DAYS, vy: 7.69901118419740425300e-03 * DAYS,
+            vz: -6.90460016972063023100e-05 * DAYS, mass: 9.54791938424326609000e-04 * SOLAR_MASS,
+        },
+        Body {
+            x: 8.34336671824457987000e+00, y: 4.12479856412430479200e+00, z: -4.03523417114321381700e-01,
+            vx: -2.76742510726862411200e-03 * DAYS, vy: 4.99852801234917200700e-03 * DAYS,
+            vz: 2.30417297573763929100e-05 * DAYS, mass: 2.85885980666130812000e-04 * SOLAR_MASS,
+        },
+        Body {
+            x: 1.28943695621391310100e+01, y: -1.51111514016986304700e+01, z: -2.23307578892655733700e-01,
+            vx: 2.96460137564761618000e-03 * DAYS, vy: 2.37847173959480950900e-03 * DAYS,
+            vz: -2.96589568540237561700e-05 * DAYS, mass: 4.36624404335156298000e-05 * SOLAR_MASS,
+        },
+        Body {
+            x: 1.53796971148509165100e+01, y: -2.59193146099879641000e+01, z: 1.79258772950371181300e-01,
+            vx: 2.68067772490389322300e-03 * DAYS, vy: 1.62824170038242295300e-03 * DAYS,
+            vz: -9.51592254519715870400e-05 * DAYS, mass: 5.15138902046611451300e-05 * SOLAR_MASS,
+        },
+    ]
+    let px = 0.0
+    let py = 0.0
+    let pz = 0.0
+    for o in b {
+        px += o.vx * o.mass
+        py += o.vy * o.mass
+        pz += o.vz * o.mass
+    }
+    b[0].vx = -px / SOLAR_MASS
+    b[0].vy = -py / SOLAR_MASS
+    b[0].vz = -pz / SOLAR_MASS
+    b
+}
+
+fn advance(mut b: Vec<Body>, dt: f64) {
+    let n = b.len()
+    for i in 0..n {
+        for j in i + 1..n {
+            let dx = b[i].x - b[j].x
+            let dy = b[i].y - b[j].y
+            let dz = b[i].z - b[j].z
+            let d2 = dx * dx + dy * dy + dz * dz
+            let mag = dt / (d2 * d2.sqrt())
+            let mi = b[i].mass
+            let mj = b[j].mass
+            b[i].vx -= dx * mj * mag
+            b[i].vy -= dy * mj * mag
+            b[i].vz -= dz * mj * mag
+            b[j].vx += dx * mi * mag
+            b[j].vy += dy * mi * mag
+            b[j].vz += dz * mi * mag
+        }
+    }
+    for o in mut b {
+        o.x += dt * o.vx
+        o.y += dt * o.vy
+        o.z += dt * o.vz
+    }
+}
+
+fn energy(b: Vec<Body>) -> f64 {
+    let e = 0.0
+    let n = b.len()
+    for i in 0..n {
+        e += 0.5 * b[i].mass * (b[i].vx * b[i].vx + b[i].vy * b[i].vy + b[i].vz * b[i].vz)
+        for j in i + 1..n {
+            let dx = b[i].x - b[j].x
+            let dy = b[i].y - b[j].y
+            let dz = b[i].z - b[j].z
+            e -= (b[i].mass * b[j].mass) / (dx * dx + dy * dy + dz * dz).sqrt()
+        }
+    }
+    e
+}
+
+fn nbody(steps: u64) -> str {
+    let b = system_of_bodies()
+    for _ in 0..steps { advance(mut b, 0.01) }
+    "${(energy(b) * 1000000000.0).to_i64()}"
+}
+
+pub struct Node { l: Option<Box<Node>>, r: Option<Box<Node>> }
+
+fn make(depth: u64) -> Box<Node> {
+    if depth == 0 {
+        Box.new(Node { l: .None, r: .None })
+    } else {
+        Box.new(Node { l: .Some(make(depth - 1)), r: .Some(make(depth - 1)) })
+    }
+}
+
+fn count(n: Node) -> u64 {
+    let total: u64 = 1
+    if n.l is .Some(l) { total += count(l.view()) }
+    if n.r is .Some(r) { total += count(r.view()) }
+    total
+}
+
+fn trees(max_depth: u64) -> str {
+    let total: u64 = 0
+    let d: u64 = 4
+    while d <= max_depth {
+        let iterations: u64 = 1 << (max_depth - d + 4)
+        for _ in 0..iterations {
+            let t = make(d)
+            total += count(t.view())
+        }
+        d += 2
+    }
+    "$total"
+}
+
+const SYLLABLES: [str; 16] = ["ka", "to", "mi", "ren", "su", "lo", "ve", "da", "shi", "no", "pa", "qu", "ex", "or", "ul", "ben"]
+
+fn vocabulary(n: u64) -> Vec<str> {
+    let words = Vec.with_capacity<str>(n)
+    for i in 0..n {
+        let w = ""
+        let k = i
+        loop {
+            w.push(SYLLABLES[k % 16])
+            if k < 16 { break }
+            k /= 16
+        }
+        words.push(move w)
+    }
+    words
+}
+
+pub struct Seen { word: str, count: u64 }
+
+fn words(n: u64) -> str {
+    let vocab = vocabulary(50000)
+    let rng = Lcg { s: 42 }
+    let seen: Map<str, u64> = Map.new()
+    for _ in 0..n {
+        let a = rng.next() % vocab.len()
+        let b = rng.next() % vocab.len()
+        let _ = seen.update_or_insert_str(vocab[std.num.min(a, b)], { => 1 }, { mut v => v += 1 })
+    }
+    let ranked = Vec.with_capacity<Seen>(seen.len())
+    seen.for_each { word, count => ranked.push(Seen { word: word.clone(), count }) }
+    ranked.sort_by { x, y =>
+        match y.count.cmp(x.count) {
+            .Equal => x.word.cmp(y.word),
+            o => o,
+        }
+    }
+    let out = "${ranked.len()}"
+    for i in 0..std.num.min(ranked.len(), 3) {
+        out.push(" ${ranked[i].word}=${ranked[i].count}")
+    }
+    out
+}
+
+fn sorting(n: u64) -> str {
+    let v = Vec.with_capacity<u64>(n)
+    let rng = Lcg { s: 7 }
+    for _ in 0..n { v.push(rng.next()) }
+    std.slice.sort_unstable(mut v)
+    let h: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        h = h.wrapping_mul(31).wrapping_add(v[i])
+        i += 1000
+    }
+    "$h"
+}
+
+fn sieve(n: u64) -> str {
+    let composite: Vec<u8> = Vec.filled(n + 1, 0)
+    let primes: u64 = 0
+    let i: u64 = 2
+    while i <= n {
+        if composite[i] == 0 {
+            primes += 1
+            let j = i * i
+            while j <= n {
+                composite[j] = 1
+                j += i
+            }
+        }
+        i += 1
+    }
+    "$primes"
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    if a.len() != 2 { return 2 }
+    let n = std.num.parse_u64(a[1])?
+    let result = if a[0] == "nbody" {
+        nbody(n)
+    } else if a[0] == "trees" {
+        trees(n)
+    } else if a[0] == "words" {
+        words(n)
+    } else if a[0] == "sort" {
+        sorting(n)
+    } else if a[0] == "sieve" {
+        sieve(n)
+    } else {
+        return 2
+    }
+    std.sys.Stdio.write_out("$result\n")?
+    0
+}

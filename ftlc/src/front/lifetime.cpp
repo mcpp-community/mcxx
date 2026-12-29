@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -769,3 +773,5 @@ void Parser::check_views(Func* f, usize body_start) {
 }
 
 }
+
+}  // extern "C++"

@@ -1,0 +1,1 @@
+Members defined out of their class template are instantiated by any importer.

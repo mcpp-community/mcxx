@@ -1,7 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "backend/flowgraph.h"
+module ftlc.ir;
+
+import std.compat;
+
+#if defined(FTL_ARCH_WASM32) || defined(FTL_ARCH_WASM64) || defined(FTL_CHECKED)
+
+extern "C++" {
 
 namespace Ftl::Backend {
 
@@ -103,3 +109,7 @@ void FlowGraph::analyze() {
 }
 
 }
+
+}  // extern "C++"
+
+#endif

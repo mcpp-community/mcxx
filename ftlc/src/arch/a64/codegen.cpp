@@ -1,15 +1,15 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "backend/backend.h"
+module ftlc.codegen;
 
-#include "arch/a64/a64_asm.h"
+import std.compat;
+
+#if defined(FTL_ARCH_A64)
+
+extern "C++" {
+
 #include "arch/a64/neon_form.h"
-#include "backend/funcalloc.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
-#include "support/parallel.h"
 
 #include "arch/a64/neon_shifts.h"
 
@@ -18,7 +18,6 @@ namespace Ftl::Backend {
 using namespace IR;
 using namespace A64;
 
-namespace {
 thread_local const char* codegen_fn = "?";
 
 constexpr u32 X0 = 0, X8 = 8, T0 = 9, T1 = 10;
@@ -4457,8 +4456,6 @@ void generate(Function* f, const Module& m, FuncCode& out, bool optimized, bool 
     fatal("internal: a64: branches of {} do not reach", codegen_fn);
 }
 
-}
-
 #if defined(__GNUC__) && !defined(__clang__) && !defined(__FTLC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wsubobject-linkage"
@@ -4646,3 +4643,7 @@ void Executable::write(const char* path) {
 }
 
 }
+
+}  // extern "C++"
+
+#endif

@@ -1,7 +1,16 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module;
+
+#include <csetjmp>
+#include <setjmp.h>
+
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -62,8 +71,7 @@ usize Parser::initializer_end(usize k) {
     }
 }
 
-enum class SpecialMember : u8 { None, CopyCtor, MoveCtor, CopyAssign, MoveAssign };
-static SpecialMember special_member_kind(const StructDef* sd, const Func* m) {
+SpecialMember special_member_kind(const StructDef* sd, const Func* m) {
     usize h = m->hidden + (m->xobj ? 1 : 0);
     if (m->tmpl_inst || !m->ty || (!m->is_ctor && m->method != S_assign) || m->ty->params.size() <= h)
         return SpecialMember::None;
@@ -183,6 +191,7 @@ Expr* Parser::var_template_ref(TemplateDef* td, SrcLoc loc) {
     usize var_init = td->var_init;
     TemplateDef* ooc = var_init ? nullptr : member_var_template_ooc(td, &var_init);
     Vec<TArg> targs = template_args(td, parse_template_arg_list(td));
+    InModule context(*this, td->pos, td->runtime);  // [basic.lookup]: the names where it was defined
     if (!var_init && (in_runtime() || !td->owner || !td->owner->is_struct() || any_dependent(targs)))
         fatal(loc, "static member variable template '{}' is used before its definition",
               String(interner().name(td->name)));
@@ -725,8 +734,6 @@ Expr* Parser::conversion_call(Func* f, Expr* obj, SrcLoc loc) {
     Vec<Expr*> a{obj};
     return f->is_virtual && !in_runtime() ? virtual_call(f, a, loc) : call_func(f, std::move(a), loc);
 }
-
-namespace {
 
 bool Parser::scan_for_virtual() {
     auto [it, fresh] = virtual_scans_.try_emplace(pos_, false);
@@ -2162,7 +2169,7 @@ Type* Parser::class_body(Type* st, u32 name) {
     u64 bit_pos = 0;
     auto layout_add = [&](u32 o, u64 n) -> u32 {
         if (u64{o} + n > u64{0xFFFFFFFF}) [[unlikely]]
-            fatal(peek().loc(), "'{}' is too large (FTLC objects must be smaller than 4 GiB)",
+            fatal(peek().loc(), "'{}' is too large (mcxx objects must be smaller than 4 GiB)",
                   Types::display(st));
         return u32(o + n);
     };
@@ -3374,7 +3381,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                 }
             }
             if (is(Tok::Colon) && is_i128(ft) && !ft->bitw)
-                fatal(peek().loc(), "FTLC does not support __int128 bit-fields");
+                fatal(peek().loc(), "mcxx does not support __int128 bit-fields");
             if (is(Tok::Colon) && ft->is_integer()) {
                 if (fname && decl_from >= user_start_ && !in_runtime()) dup_member(fname, dloc);
                 next();
@@ -3451,7 +3458,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                         && ((cxx() && ft->is_enum) || (bit_pos + w + 7) / 8 - bit_pos / 8 > 8)
                         && (moved || ft->align > max(align, packed ? al(ft) : 1u)))
                         warning(Warn::PackedBitfieldLayout, dloc,
-                                "the layout of packed bit-field '{}' differs from GCC and Clang (FTLC does not pack it)",
+                                "the layout of packed bit-field '{}' differs from GCC and Clang (mcxx does not pack it)",
                                 String(interner().name(fname)));
                     if (moved) bit_pos = (bit_pos + unit - 1) / unit * unit;
                     Field fl{fname, ft, layout_add(0, bit_pos / unit * ft->size), bdflt};
@@ -3558,7 +3565,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                 && p->ty->kind == TypeKind::Array && p->ty->count < 0 && decl_from >= user_start_ && !in_runtime())
                 error(dloc, "flexible array member not at end of struct");
             if (fn_ && has_vla(ft)) [[unlikely]]
-                error(dloc, "FTLC does not support a variable-length array in a struct");
+                error(dloc, "mcxx does not support a variable-length array in a struct");
             sd->fields.push_back({fname, ft, off, dflt});
             if (fal < max(ft->align, ds.align)) sd->fields.back().packed_align = u16(fal);
             mark_member_name(fname);
@@ -3729,7 +3736,7 @@ Type* Parser::class_body(Type* st, u32 name) {
     }
     if (st->quals) Types::sync_quals(st);
     if (Type* big = Types::complete_arrays())
-        fatal(peek().loc(), "array of %lld elements of %u bytes is too large (FTLC objects must be smaller than 4 GiB)",
+        fatal(peek().loc(), "array of %lld elements of %u bytes is too large (mcxx objects must be smaller than 4 GiB)",
               static_cast<long long>(big->count), big->base->size);
     if (cxx()) {
         bool provisional = false;
@@ -3864,6 +3871,7 @@ Type* Parser::class_body(Type* st, u32 name) {
         if (sd->tmpl || class_body_depth_ > 1) {
             fr.f->lazy = arena().make<LazyBody>(fr.at, fr.params);
             fr.f->set_friend_of(st);
+            if (module_state_.exports && !in_runtime() && !in_template_code()) module_bodies_.push_back(fr.f);
             continue;
         }
         SavedState s = save();
@@ -4182,6 +4190,7 @@ bool Parser::deferred_constraint_holds(Func* f) {
     it->second.state = -1;
     usize rp = it->second.rp;
     Vec<Var*> params = it->second.params;
+    InModule context(*this, rp, f->runtime);
     SavedState st = save();
     push_floor_scope();
     cur_ns_ = f->ns;
@@ -4398,7 +4407,10 @@ void Parser::member_tail_rest(Func* f, Vec<Var*>& params, bool listed) {
         || (is_ident(S_try) && (peek(1).kind == Tok::LBrace || peek(1).kind == Tok::Colon))) {
         f->lazy = f->req_pos ? arena().make<LazyBody>(pos_, params) : arena().make<LazyBody>(pos_, std::move(params));
         f->in_class = true;
+        if (module_state_.exports && !in_runtime() && !in_template_code()) module_bodies_.push_back(f);
+        usize body_from = pos_;
         skip_method_body();
+        if (omittable_body(f)) omit_body(body_from, false);  // noted here: an unused body is never parsed
         accept(Tok::Semi);
         return;
     }
@@ -5342,7 +5354,11 @@ Expr* Parser::list_init(Type* cls, Expr* obj, Expr* list, SrcLoc loc, InitKind k
                          && !probe_convertible(a->is_lvalue() || a->kind == ExprKind::Str ? lvalue_of(a) : a->ty, et))
                     && !(a->kind == ExprKind::InitList && et->is_struct() && et->sd && !is_init_list(et) && !et->is_owning()
                          && !has_user_ctor(et) && !et->sd->polymorphic && !list_fits_aggregate(a, et))
-                    && !(a->kind == ExprKind::InitList && et->is_struct() && et->sd && et->sd->user_class
+                    // A library class is tried only when braces nest inside the element: otherwise every
+                    // `{key, value}` of a table would be tried twice.
+                    && !(a->kind == ExprKind::InitList && et->is_struct() && et->sd
+                         && (et->sd->user_class
+                             || any_of(a->args(), [](const Expr* x) { return x->kind == ExprKind::InitList; }))
                          && !is_init_list(et) && has_user_ctor(et) && !list_converts(et, a));
                 if (viable && a->kind != ExprKind::InitList && a->kind != ExprKind::Desig
                     && (!et->is_class() || (cxx() && a->ty && et->is_struct() && et->sd
@@ -6446,7 +6462,57 @@ Func* Parser::member_template_takes(Type* cls, bool construct, Expr* dst, Expr* 
     return takes ? f : nullptr;
 }
 
+bool Parser::throwing_temp(const Var* v) {
+    const Type* t = v->ty;
+    return t->is_struct() && t->sd->dtor && !t->sd->dtor->runtime && !t->sd->dtor->is_noexcept;
+}
+
 Expr* Parser::copy_into(Expr* dst, Expr* src, SrcLoc loc, bool construct, InitKind ik, CopyPart part) {
+    Type* cls = dst->ty;
+    // Memoized: a whole object of one class from a glvalue of it, when neither operand can throw by itself and the
+    // expansion succeeds without diagnostics, access checks or temporaries whose destructor may throw. A remembered
+    // answer is given as a stand-in with the same type and value category: either what `dst` is, or `void`, as a
+    // constructor call is.
+    if (!unevaluated() || !cxx() || !cls->is_struct() || !cls->sd || !cls->sd->complete || !src->ty->is_struct()
+        || src->ty->sd != cls->sd || src->kind == ExprKind::InitList || obj_const(dst)
+        || !(src->xvalue || src->is_lvalue()) || !no_throw(src) || !no_throw(dst))
+        return copy_into_expand(dst, src, loc, construct, ik, part);
+    bool rvalue_dst = is_rvalue(dst);
+    u64 key = u64(reinterpret_cast<uptr>(cls->sd) / alignof(StructDef)) << 18 | u64(construct) | u64(ik) << 1
+            | u64(src->xvalue) << 3 | u64(obj_const(src)) << 4 | u64(is_move_source(src)) << 5
+            | u64(comma_last(src)->xvalue) << 6 | u64(in_pattern_) << 7 | u64(part.subobject) << 8
+            | u64(part.member) << 9 | u64(part.src_const) << 10 | u64(cls->cv & 3) << 11 | u64(src->ty->cv & 3) << 13
+            | u64(in_runtime()) << 15 | u64(soft_depth > 0) << 16 | u64(rvalue_dst) << 17;
+    if (auto it = unevaluated_copies_.find(key); it != unevaluated_copies_.end()) {
+        Expr* r = comma(addr_of(src), dst);
+        if (it->second & copy_is_void) r = cast(r, void_type);
+        if (!(it->second & copy_may_throw)) return r;
+        if (!may_throw_fn_) {
+            may_throw_fn_ = arena().make<Func>();
+            may_throw_fn_->name = interner().intern("__ftl_may_throw");
+            may_throw_fn_->ty = func(void_type, {}, false);
+        }
+        Expr* call = mk(ExprKind::Call, void_type, loc);
+        call->fn = may_throw_fn_;
+        return comma(call, r);
+    }
+    u32 access_before = access_asked_;
+    int diags_before = diag_errors() + diag_warnings();
+    usize temps_before = temps_.size();
+    u32 nn_before = not_noexcept_;
+    Expr* r = copy_into_expand(dst, src, loc, construct, ik, part);
+    if (!r || sfinae_fail_ || access_asked_ != access_before || diag_errors() + diag_warnings() != diags_before
+        || not_noexcept_ != nn_before
+        || std::any_of(temps_.begin() + std::min(temps_before, temps_.size()), temps_.end(), throwing_temp))
+        return r;
+    bool is_void = r->ty->kind == TypeKind::Void;
+    if (is_void || (r->ty->is_struct() && r->ty->sd == cls->sd && r->ty->cv == cls->cv && is_rvalue(r) == rvalue_dst
+                    && comma_last(r)->xvalue == comma_last(dst)->xvalue))
+        unevaluated_copies_.emplace(key, u8((is_void ? copy_is_void : 0) | (no_throw(r) ? 0 : copy_may_throw)));
+    return r;
+}
+
+Expr* Parser::copy_into_expand(Expr* dst, Expr* src, SrcLoc loc, bool construct, InitKind ik, CopyPart part) {
     bool copy_init = ik == InitKind::Copy;
     Type* cls = dst->ty;
     if (!src->ty->is_struct() && src->kind != ExprKind::InitList && is_i128(cls))
@@ -7092,7 +7158,7 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
             Vec<ExcCall> calls;
         };
         Vec<InitTemps> init_temps;
-        Vec<const Expr*> braced_bases;
+        Vec<const Expr*> braced_bases;  // of members too: `m{...}` initializes m, `m({...})` calls a constructor
         if (!synthesized && accept(Tok::Colon)) {
             auto base_named = [&](u32 sym) -> Type* {
                 Type* nb = named_base(cls, sym);
@@ -7145,7 +7211,8 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
                     Expr* list = initializer();
                     args = list->args();
                     for (const Field& fd : cls->sd->fields)
-                        if (!base_ty && fd.name == field && (fd.ty->is_vector() || (fd.ty->is_class() && !fd.ty->is_string()))) args = {list};
+                        if (!base_ty && fd.name == field && (fd.ty->is_vector() || (fd.ty->is_class() && !fd.ty->is_string())))
+                            args = {list}, braced_bases.push_back(list);
                         else if (!base_ty && fd.name == field && fd.ty->is_string() && char_list(list))
                             args = {string_from_list(list, list->loc)};
                         else if (!base_ty && fd.name == field && fd.ty->kind == TypeKind::Array && !args.empty())
@@ -7232,7 +7299,7 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
                         if (fpack) tk[0].sym = interner().intern(String(interner().name(cls->sd->field_pack)) + std::to_string(i));
                         pos_ = append_tokens(tk, tk.empty() ? Token() : tk.back());
                         one_init();
-                        if (!is(Tok::Eof)) fatal(peek().loc(), "this pack expansion is not supported by FTLC yet");
+                        if (!is(Tok::Eof)) fatal(peek().loc(), "this pack expansion is not supported by mcxx yet");
                     }
                     pos_ = after;
                 } else {
@@ -7444,7 +7511,7 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
                         list->lv_comma = true;
                         init =
                             fd.ty->is_class() ? list_init(fd.ty, target, list, loc) : init_member(target, list, loc);
-                    } else if (fd.ty->is_class() && args->size() == 1 && (*args)[0]->kind == ExprKind::InitList) {
+                    } else if (fd.ty->is_class() && args->size() == 1 && std::ranges::contains(braced_bases, (*args)[0])) {
                         init = list_init(fd.ty, target, (*args)[0], loc);
                     } else if (fd.ty->is_class()) {
                         init = args->size() == 1 ? elide_into(target, (*args)[0]) : nullptr;
@@ -7571,7 +7638,7 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
     }
     dtor_live_mark_ = track_members ? live_mark : SIZE_MAX;
     Func* sv_dtor_fn = exchange(dtor_fn_, f->method == S_dtor && !synthesized ? f : nullptr);
-    if (f->attrs & FnAttr::Naked) fatal(f->loc, "naked member functions are not supported by FTLC yet");
+    if (f->attrs & FnAttr::Naked) fatal(f->loc, "naked member functions are not supported by mcxx yet");
     if (!synthesized) outer->list().push_back(function_block(fn_depth));
     dtor_fn_ = sv_dtor_fn;
     dtor_live_mark_ = SIZE_MAX;
@@ -7606,6 +7673,7 @@ bool Parser::find_field_any(Type* cls, u32 name) {
 }
 
 void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params, usize decl_from, bool is_inline) {
+    if (omitted_definition()) return;
     Func* target = nullptr;
     bool exact = false;
     ParamCv pcv = param_cv(fty, params);
@@ -7706,7 +7774,14 @@ void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params
     target->def_loc = peek().loc();
     if (tu_main_lines_)
         tu_defs_.try_emplace(target, TuDef{tu_count_, pos_, target->def_loc, false, weak_def || weak_in_unit(target)});
+    usize body_from = pos_;
+    bool omitted;
+    {
+        Override in_class(cur_class_, cls);  // a member of a class template or specialization keeps its body
+        omitted = omittable_body(target);
+    }
     method_body(target, params, cls);
+    if (omitted) omit_body(body_from, true);
 }
 
 Expr* Parser::vector_into(Expr* target, Vec<Expr*>& args, SrcLoc loc) {
@@ -8242,7 +8317,6 @@ String Parser::mangle_plain(Type* t) {
     }
 }
 
-namespace {
 struct ItaniumSubst {
     StringView p;
     Vec<StringView> table;
@@ -8427,7 +8501,6 @@ struct ItaniumSubst {
         return nested ? (k_const ? "NK" : "N") + r + "E" : r;
     }
 };
-}
 
 String Parser::mangle(Type* t) {
     String plain = mangle_plain(t);
@@ -9299,7 +9372,7 @@ Expr* Parser::variant_visit(Expr* f, Expr* v, SrcLoc loc) {
         } else {
             Vec<Expr*> a{alt};
             Entry fake{EntryKind::Func, 1, fobj->fn, 0};
-            if (fobj->kind != ExprKind::FuncRef) fatal(loc, "this visitor is not supported by FTLC yet");
+            if (fobj->kind != ExprKind::FuncRef) fatal(loc, "this visitor is not supported by mcxx yet");
             usize n = 0;
             for (Func* o = fobj->fn; o; o = o->next_overload) n += !o->hidden_in;
             if (n > 1 && !in_runtime())
@@ -9383,6 +9456,7 @@ Expr* Parser::field_init_on(const Field& f, Type* cls, Expr* obj, Expr*& seq, Sr
 
 Expr* Parser::field_init(const Field& f, Type* cls) {
     if (f.init || !f.init_pos) return f.init;
+    InModule context(*this, f.init_pos, false);
     SavedState st = save();
     pos_ = f.init_pos;
     no_gt_ = false;
@@ -9422,7 +9496,8 @@ Pair<Var*, Var*>* Parser::field_static() {
         return nullptr;
     return &field_statics_[{field_init_at_.f, pos_}];
 }
-}
 
 bool trivially_copyable(Type* t) { return trivial_copy(t); }
 }
+
+}  // extern "C++"

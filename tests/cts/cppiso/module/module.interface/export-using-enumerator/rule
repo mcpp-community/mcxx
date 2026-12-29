@@ -1,0 +1,1 @@
+A using-declaration cannot export an enumerator of an enumeration with module linkage.

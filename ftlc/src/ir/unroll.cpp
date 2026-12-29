@@ -1,9 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 
@@ -59,8 +61,6 @@ Inst* guard_walk_trip(Function& f, Block* g, Inst* d, i64 step, i64 count, Inst*
          ib.entry_const(Ty::I64, INT64_MAX / step - count + 1)}
     );
 }
-
-namespace {
 
 constexpr int base_unroll_factor = 4;
 static bool unrollable(const Inst* i) {
@@ -477,7 +477,7 @@ class FullUnroller {
     static constexpr usize max_kept_insts = 200;
     static constexpr usize max_shift_insts = 256;
     static constexpr usize max_inner_insts = 256;
-    static constexpr usize max_nest_insts = 640;
+    static constexpr usize max_nest_insts = 768;
     static constexpr usize max_raw_insts = 800;
     static constexpr usize max_asked_insts = 4096;
     static constexpr usize max_side_exit_insts = 96;
@@ -1330,8 +1330,6 @@ class FullUnroller {
     }
 };
 
-}
-
 static bool has_back_edge(const Function& f) {
     for (const Block* b : f.blocks)
         for (const Block* p : b->preds)
@@ -1982,3 +1980,5 @@ int unroll_loops(Function& f, void (*fold_copies)(Function&)) {
 }
 
 }
+
+}  // extern "C++"

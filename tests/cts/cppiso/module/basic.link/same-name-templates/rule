@@ -1,0 +1,1 @@
+Templates that modules do not export may have the same name, and are different templates with their own instances.

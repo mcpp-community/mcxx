@@ -1,13 +1,17 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "backend/backend.h"
+module ftlc.codegen;
+
+import std.compat;
+
+#if defined(FTL_OS_LINUX) || defined(FTL_OS_WINDOWS)
+
+extern "C++" {
 
 namespace Ftl::Backend {
 
 using namespace IR;
-
-namespace {
 
 constexpr u64 fixed_image_base = 0x400000;
 constexpr u64 page = os_info.max_page;
@@ -161,8 +165,6 @@ struct SymbolData {
     patch(60, shnum), patch(62, u16(shnum - 1));
 }
 
-}
-
 #if defined(FTL_OS_WINDOWS)
 #include "os/windows/pe.h"
 #endif
@@ -257,8 +259,14 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     }
     Vec<u64> str_addr(m.strings.size(), 0), glob_addr(m.globals.size(), 0);
     UnorderedMap<StringView, u64> pooled;
-    for (usize i = 0; i < m.strings.size(); ++i) {
-        if (!str_live[i]) continue;
+    Vec<u32> by_order;
+    for (usize i = 0; i < m.strings.size(); ++i)
+        if (str_live[i]) by_order.push_back(u32(i));
+    if (const Vec<u32>* order = string_order) [[unlikely]] {
+        auto key = [order](u32 i) { return i < order->size() ? u64{(*order)[i]} : u64{i} + (u64{1} << 32); };
+        std::ranges::stable_sort(by_order, {}, key);
+    }
+    for (u32 i : by_order) {
         auto [it, fresh] = pooled.emplace(StringView(m.strings[i]), ro_addr + ro.size());
         str_addr[i] = it->second;
         if (!fresh) continue;
@@ -295,7 +303,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     for (usize i = 0; i < m.globals.size(); ++i)
         if (m.globals[i].tls && glob_live[i]) {
             if (m.globals[i].align > 4096)
-                fatal("thread-local '%s' is aligned to %u bytes: ftlc supports at most 4096", m.globals[i].name.c_str(),
+                fatal("thread-local '%s' is aligned to %u bytes: mcxx supports at most 4096", m.globals[i].name.c_str(),
                       m.globals[i].align);
             tls_align = max(tls_align, m.globals[i].align);
         }
@@ -610,3 +618,7 @@ StringView object_unit_section(StringView o) {
 }
 
 }
+
+}  // extern "C++"
+
+#endif

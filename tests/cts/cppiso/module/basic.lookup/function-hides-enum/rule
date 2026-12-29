@@ -1,0 +1,1 @@
+A function hides an enumeration of the same name in the same scope, in importers too; before `::` the enumeration is still found, whatever namespaces of that name exist elsewhere.

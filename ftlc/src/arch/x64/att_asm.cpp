@@ -1,10 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "arch/x64/att_asm.h"
-#include "arch/x64/x64_asm.h"
+module ftlc.front;
 
-#include <cctype>
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -20,7 +21,6 @@ StringView asm_trim(StringView s) {
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
     return s;
 }
-namespace {
 using X64::fits8;
 
 constexpr const char* const gpr64[] = {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"};
@@ -426,7 +426,7 @@ struct Assembler {
     void fail(const String& what) {
         if (err.empty()) err = what, err_stmt = stmt_no;
     }
-    void bad_operands(StringView name) { fail("'" + String(name) + "' with these operands is not supported by FTLC yet"); }
+    void bad_operands(StringView name) { fail("'" + String(name) + "' with these operands is not supported by mcxx yet"); }
     void byte(int b) { out += char(b); }
     void imm(i64 v, int n) {
         for (int k = 0; k < n; ++k) byte(int(v >> (8 * k) & 0xFF));
@@ -628,14 +628,14 @@ struct Assembler {
             else if (d == "z" && !o.zero) o.zero = true;
             else if (d.starts_with("1to") && number(d.substr(3), n) && n >= 2 && n <= 16 && !o.bcst)
                 o.bcst = int(n);
-            else return fail("the decoration '{" + String(d) + "}' is not supported by FTLC yet"), o;
+            else return fail("the decoration '{" + String(d) + "}' is not supported by mcxx yet"), o;
         }
         if (!s.empty() && s[0] == '*') o.star = true, s = asm_trim(s.substr(1));
         if (s.empty()) return fail("missing operand"), o;
         if (s[0] == '$') {
             o.kind = 'i';
             if (!number(s.substr(1), o.imm) && !symbol(s.substr(1), o))
-                fail("the immediate '" + String(s) + "' is not supported by FTLC yet");
+                fail("the immediate '" + String(s) + "' is not supported by mcxx yet");
             if (!o.sym.empty()) o.label_imm = o.imm, o.imm = 0x10000000;
             return o;
         }
@@ -647,7 +647,7 @@ struct Assembler {
             String seg(s.substr(1, 2));
             for (char& c : seg) c = char(std::tolower(u8(c)));
             o.seg = seg == "fs" ? 0x64 : seg == "gs" ? 0x65 : 0;
-            if (!o.seg) fail("the segment '" + String(s) + "' is not supported by FTLC yet");
+            if (!o.seg) fail("the segment '" + String(s) + "' is not supported by mcxx yet");
             s = asm_trim(s.substr(4));
         }
         usize open = StringView::npos;
@@ -665,7 +665,7 @@ struct Assembler {
             disp = asm_trim(disp.substr(0, disp.size() - 1));
         o.kind = 'm';
         if (open == StringView::npos && o.seg && !number(disp, o.imm)) {
-            if (!symbol(disp, o)) fail("the operand '" + String(s) + "' is not supported by FTLC yet");
+            if (!symbol(disp, o)) fail("the operand '" + String(s) + "' is not supported by mcxx yet");
             o.label_imm = o.imm;
             return o;
         }
@@ -675,7 +675,7 @@ struct Assembler {
             return o;
         }
         if (!disp.empty() && !number(disp, o.imm)) {
-            if (!symbol(disp, o)) fail("the operand '" + String(s) + "' is not supported by FTLC yet");
+            if (!symbol(disp, o)) fail("the operand '" + String(s) + "' is not supported by mcxx yet");
             o.label_imm = o.imm;
         }
         if (s.back() != ')') return fail("malformed operand '" + String(s) + "'"), o;
@@ -697,7 +697,7 @@ struct Assembler {
                         o.index = r.reg, o.cls = r.cls;
                     } else if (!reg_operand(f, r) || (r.cls != 8 && r.cls != 4) || (part && r.cls != (o.addr32 ? 4 : 8)
                                                                                     && o.base >= 0)) {
-                        fail("the address register in '" + String(s) + "' is not supported by FTLC yet");
+                        fail("the address register in '" + String(s) + "' is not supported by mcxx yet");
                     } else {
                         (part == 0 ? o.base : o.index) = r.reg;
                         o.addr32 = r.cls == 4;
@@ -745,7 +745,7 @@ struct Assembler {
     }
     static bool low8(const Operand& o) { return o.kind == 'r' && o.cls == 1 && !o.high && o.reg >= 4 && o.reg < 8; }
     void legacy(int size, int prefix, StringView opcode, const Operand* reg, int ext, const Operand& rm) {
-        if (rm.kind != 'r' && rm.kind != 'm') return fail("this operand combination is not supported by FTLC yet");
+        if (rm.kind != 'r' && rm.kind != 'm') return fail("this operand combination is not supported by mcxx yet");
         if (rm.kind == 'm' && rm.seg) byte(rm.seg);
         if (rm.kind == 'm' && rm.addr32) byte(0x67);
         if (size == 2) byte(0x66);
@@ -760,7 +760,7 @@ struct Assembler {
         modrm(reg ? reg->reg : ext, rm);
     }
     void vex(int pp, int map, bool w, bool l, int vvvv, int opcode, int reg, const Operand& rm) {
-        if (rm.kind != 'r' && rm.kind != 'm') return fail("this operand combination is not supported by FTLC yet");
+        if (rm.kind != 'r' && rm.kind != 'm') return fail("this operand combination is not supported by mcxx yet");
         if (rm.kind == 'm' && rm.seg) byte(rm.seg);
         if (rm.kind == 'm' && rm.addr32) byte(0x67);
         int xb = rex_bits(rm);
@@ -770,7 +770,7 @@ struct Assembler {
     }
     void evex(int pp, int map, bool w, int ll, int vvvv, int opcode, int reg, const Operand& rm, const Operand& last,
               int n) {
-        if (rm.kind != 'r' && rm.kind != 'm') return fail("this operand combination is not supported by FTLC yet");
+        if (rm.kind != 'r' && rm.kind != 'm') return fail("this operand combination is not supported by mcxx yet");
         if (rm.kind == 'm' && rm.seg) byte(rm.seg);
         if (rm.kind == 'm' && rm.addr32) byte(0x67);
         auto hi = [](int r) { return r < 16 ? r : r + 16; };
@@ -959,7 +959,7 @@ struct Assembler {
             return true;
         }
         if (v && evex_insn(name, ops, ev)) return true;
-        if (ev) return fail("'" + name + "' in its EVEX form is not supported by FTLC yet"), true;
+        if (ev) return fail("'" + name + "' in its EVEX form is not supported by mcxx yet"), true;
         StringView base = v ? StringView(name).substr(1) : StringView(name);
         usize n = ops.size();
         if ((base == "movd" || base == "movq") && any_vec && n == 2) {
@@ -1174,7 +1174,7 @@ struct Assembler {
                 } else if (ops[0].kind == 'r' && ops[0].cls == 1 && ops[0].reg == 1) {
                     legacy(size, 0, op1(0xD3), nullptr, ext, ops[1]);
                 } else {
-                    fail("this shift count is not supported by FTLC yet");
+                    fail("this shift count is not supported by mcxx yet");
                 }
                 return true;
             }
@@ -1261,7 +1261,7 @@ struct Assembler {
                 }
                 if (t.form >= 3)
                     return vex(t.pp, t.map, w, false, dst.reg, t.opcode, t.form - 2, ops[0]), true;
-                return fail("this operand combination is not supported by FTLC yet"), true;
+                return fail("this operand combination is not supported by mcxx yet"), true;
             }
         if (name == "crc32" && n == 2 && ops[1].kind == 'r') {
             int src = ops[0].kind == 'r' ? ops[0].cls : size;
@@ -1302,7 +1302,7 @@ struct Assembler {
         if (n == 1 && (name == "jmp" || name == "call")) {
             const Operand& o = ops[0];
             if (o.star) return legacy(0, 0, "\xFF", nullptr, name == "jmp" ? 4 : 2, o), true;
-            if (!is_label(o)) return fail("this jump target is not supported by FTLC yet"), true;
+            if (!is_label(o)) return fail("this jump target is not supported by mcxx yet"), true;
             return jump(o, name == "jmp" ? "\xE9" : "\xE8"), true;
         }
         if (n == 1 && name.size() > 1 && name[0] == 'j' && cond_code(name.substr(1)) >= 0 && is_label(ops[0]))
@@ -1419,7 +1419,7 @@ struct Assembler {
                 if (number(a, v)) imm(v, width);
                 else if (symbol(a, o) && (ext || !o.minus.empty()) && (width >= 4 || !o.minus.empty()))
                     o.label_imm = o.imm, sym_fixup(o, width == 8 ? 'q' : 'a', width), imm(0, width);
-                else fail("this value in '" + String(name) + "' is not supported by FTLC yet");
+                else fail("this value in '" + String(name) + "' is not supported by mcxx yet");
                 if (comma == StringView::npos) break;
                 args.remove_prefix(comma + 1);
             }
@@ -1440,7 +1440,7 @@ struct Assembler {
             return;
         }
         if (name == ".p2align" || name == ".align" || name == ".balign" || name == ".att_syntax" || name == ".code64") return;
-        fail("the directive '" + String(name) + "' is not supported by FTLC yet");
+        fail("the directive '" + String(name) + "' is not supported by mcxx yet");
     }
 
     void statement(StringView s) {
@@ -1467,7 +1467,7 @@ struct Assembler {
             }
             if (!sized.empty()) name = sized;
             if (rest.empty() && (name == "movsd" || name == "cmpsd")) name = name == "movsd" ? "movsl" : "cmpsl";
-            if (name.empty()) return fail("the statement '" + String(s) + "' is not supported by FTLC yet");
+            if (name.empty()) return fail("the statement '" + String(s) + "' is not supported by mcxx yet");
             if (name[0] == '.') return directive(name, rest);
             bool prefix = false;
             for (const Fixed& f : fixed_ops)
@@ -1545,7 +1545,7 @@ struct Assembler {
                 if (any_vec && vector(nm, ops, size)) return;
                 if (general(nm, size, ops)) return check_sizes(nm, size, ops);
             }
-            return fail("the instruction '" + String(name) + "' is not supported by FTLC yet");
+            return fail("the instruction '" + String(name) + "' is not supported by mcxx yet");
         }
     }
 
@@ -1554,7 +1554,7 @@ struct Assembler {
         auto flush = [&] {
             usize from = fixups.size();
             if (err.empty()) statement(line);
-            if (err.empty() && imm_op) fail("a symbol as this instruction's immediate is not supported by FTLC yet");
+            if (err.empty() && imm_op) fail("a symbol as this instruction's immediate is not supported by mcxx yet");
             for (usize k = from; k < fixups.size(); ++k)
                 if (fixups[k].kind == 'r') fixups[k].after = out.size() - fixups[k].at - 4;
             line.clear();
@@ -1616,13 +1616,13 @@ struct Assembler {
             usize field = f.short_ ? 1 : 4;
             if (!target) {
                 if (!ext || f.short_)
-                    return fail("undefined label '" + f.label + "' (symbols are not supported by FTLC yet)");
+                    return fail("undefined label '" + f.label + "' (symbols are not supported by mcxx yet)");
                 i64 add = f.kind == 'r' ? f.add - i64(f.after) : f.add;
                 ext->push_back({f.label, add, u32(f.at), u32(f.stmt), f.kind});
                 continue;
             }
             if (f.kind == 'a' || f.kind == 'q') {
-                if (!ext) return fail("the address of label '" + f.label + "' here is not supported by FTLC yet");
+                if (!ext) return fail("the address of label '" + f.label + "' here is not supported by mcxx yet");
                 ext->push_back({"", i64(target->pos) + f.add, u32(f.at), u32(f.stmt), 'c'});
                 continue;
             }
@@ -1638,8 +1638,6 @@ struct Assembler {
         }
     }
 };
-
-}
 
 bool att_register(StringView name, int& num, int& cls) {
     StringView s = name;
@@ -1705,8 +1703,6 @@ bool asm_number(StringView s, i64& v) {
     String unused;
     return Assembler(unused).number(s, v);
 }
-
-namespace {
 
 struct GasExpander {
     struct Macro {
@@ -1914,8 +1910,6 @@ struct GasExpander {
     }
 };
 
-}
-
 String asm_expand(StringView text, String& out, usize* err_line) {
     GasExpander g;
     usize n = 0;
@@ -1943,3 +1937,5 @@ String asm_expand(StringView text, String& out, usize* err_line) {
 }
 
 }
+
+}  // extern "C++"

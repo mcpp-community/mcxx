@@ -727,6 +727,158 @@ char* ptsname(int fd) {
   static char buf[32];
   return ptsname_r(fd, buf, sizeof buf) ? 0 : buf;
 }
+//@section-cr net/if.h linux/if.h
+struct ifmap { unsigned long mem_start, mem_end; unsigned short base_addr; unsigned char irq, dma, port; };
+struct ifreq {
+  char ifr_name[16];
+  union {
+    struct sockaddr ifr_addr, ifr_dstaddr, ifr_broadaddr, ifr_netmask, ifr_hwaddr;
+    short ifr_flags;
+    int ifr_ifindex, ifr_metric, ifr_mtu, ifr_qlen, ifr_bandwidth;
+    struct ifmap ifr_map;
+    char ifr_slave[16], ifr_newname[16];
+    char* ifr_data;
+  };
+};
+//@section-cr iconv.h
+typedef void* iconv_t;
+/* An encoding is a kind (1 UTF-8, 2 UTF-16, 3 UTF-32, 4 ASCII, 5 Latin-1), plus 8 when big-endian and 16 when
+   the name has no byte order: a byte order mark is then read or written, little-endian otherwise. */
+struct __ftl_iconv { int from, to, in_mark, out_mark, translit, ignore; };
+static int __ftl_iconv_encoding(const char* s) {
+  static const char* const names[] = {"", "UTF8", "UTF16", "UTF16LE", "UTF16BE", "UTF32", "UTF32LE", "UTF32BE",
+                                      "UCS4LE", "UCS4BE", "WCHART", "ASCII", "USASCII", "ANSIX3.41968", "ISO88591",
+                                      "LATIN1"};
+  static const int codes[] = {1, 1, 2 + 16, 2, 2 + 8, 3 + 16, 3, 3 + 8, 3, 3 + 8,
+                              sizeof(wchar_t) == 2 ? 2 : 3, 4, 4, 4, 5, 5};
+  char n[16];
+  int k = 0;
+  for (; *s && !(s[0] == '/' && s[1] == '/'); ++s) {
+    if (*s == '-' || *s == '_') continue;
+    if (k == 15) return 0;
+    n[k++] = (char)(*s >= 'a' && *s <= 'z' ? *s - 32 : *s);
+  }
+  n[k] = 0;
+  for (int i = 0; i < 16; i++)
+    if (!strcmp(n, names[i])) return codes[i];
+  return 0;
+}
+iconv_t iconv_open(const char* to, const char* from) {
+  int t = __ftl_iconv_encoding(to), f = __ftl_iconv_encoding(from);
+  if (!t || !f) { errno = 22; return (iconv_t)-1; }
+  struct __ftl_iconv* h = (struct __ftl_iconv*)malloc(sizeof(struct __ftl_iconv));
+  if (!h) return (iconv_t)-1;
+  h->from = f, h->to = t, h->in_mark = f & 16, h->out_mark = t & 16;
+  h->translit = strstr(to, "//TRANSLIT") != 0 || strstr(to, "//translit") != 0;
+  h->ignore = strstr(to, "//IGNORE") != 0 || strstr(to, "//ignore") != 0;
+  return h;
+}
+int iconv_close(iconv_t cd) { return free(cd), 0; }
+static unsigned __ftl_iconv_unit(const unsigned char* p, int width, int be) {
+  unsigned v = 0;
+  for (int i = 0; i < width; i++) v |= (unsigned)p[i] << 8 * (be ? width - 1 - i : i);
+  return v;
+}
+/* The bytes of the next character, 0 when the input ends inside it, or minus the bytes to skip when it is not one. */
+static int __ftl_iconv_get(int e, const unsigned char* p, unsigned long n, unsigned* c) {
+  int kind = e & 7, be = e & 8;
+  if (kind == 4 || kind == 5) return *c = p[0], kind == 4 && p[0] > 127 ? -1 : 1;
+  if (kind == 1) {
+    unsigned b = p[0];
+    if (b < 128) return *c = b, 1;
+    int len = b >= 0xc2 && b < 0xe0 ? 2 : b >= 0xe0 && b < 0xf0 ? 3 : b >= 0xf0 && b < 0xf8 ? 4 : 0;
+    if (!len) return -1;
+    unsigned v = b & (0x7f >> len);
+    for (int i = 1; i < len; i++) {
+      if ((unsigned long)i >= n) return 0;
+      if ((p[i] & 0xc0) != 0x80) return -1;
+      v = v << 6 | (p[i] & 63);
+    }
+    if (v < (len == 3 ? 0x800u : len == 4 ? 0x10000u : 0x80u) || v > 0x10ffff || (v >= 0xd800 && v < 0xe000)) return -1;
+    return *c = v, len;
+  }
+  int width = kind == 2 ? 2 : 4;
+  if (n < (unsigned long)width) return 0;
+  unsigned v = __ftl_iconv_unit(p, width, be);
+  if (kind == 2 && v >= 0xd800 && v < 0xdc00) {
+    if (n < 4) return 0;
+    unsigned low = __ftl_iconv_unit(p + 2, 2, be);
+    if (low < 0xdc00 || low > 0xdfff) return -2;
+    return *c = 0x10000 + ((v - 0xd800) << 10) + (low - 0xdc00), 4;
+  }
+  if (v > 0x10ffff || (v >= 0xd800 && v < 0xe000)) return -width;
+  return *c = v, width;
+}
+static int __ftl_iconv_store(unsigned char* p, unsigned v, int width, int be) {
+  for (int i = 0; i < width; i++) p[i] = (unsigned char)(v >> 8 * (be ? width - 1 - i : i));
+  return width;
+}
+/* The bytes written, or 0 when the encoding does not have the character. */
+static int __ftl_iconv_put(int e, unsigned c, unsigned char* p) {
+  int kind = e & 7, be = e & 8;
+  if (kind == 4 || kind == 5) return c > (kind == 4 ? 127u : 255u) ? 0 : (*p = (unsigned char)c, 1);
+  if (kind == 1) {
+    int len = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    for (int i = len - 1; i > 0; i--, c >>= 6) p[i] = (unsigned char)(0x80 | (c & 63));
+    p[0] = (unsigned char)(len == 1 ? c : (0xf00 >> len) | c);
+    return len;
+  }
+  if (kind == 3) return __ftl_iconv_store(p, c, 4, be);
+  if (c < 0x10000) return __ftl_iconv_store(p, c, 2, be);
+  __ftl_iconv_store(p, 0xd800 + ((c - 0x10000) >> 10), 2, be);
+  return 2 + __ftl_iconv_store(p + 2, 0xdc00 + ((c - 0x10000) & 0x3ff), 2, be);
+}
+unsigned long iconv(iconv_t cd, char** in, unsigned long* inleft, char** out, unsigned long* outleft) {
+  struct __ftl_iconv* h = (struct __ftl_iconv*)cd;
+  if (!in || !*in) {
+    h->in_mark = h->from & 16, h->out_mark = h->to & 16;
+    return 0;
+  }
+  unsigned long replaced = 0;
+  int dropped = 0;
+  while (*inleft) {
+    const unsigned char* p = (const unsigned char*)*in;
+    unsigned c = 0;
+    if (h->in_mark) {
+      int width = (h->from & 7) == 2 ? 2 : 4;
+      if (*inleft < (unsigned long)width) { errno = 22; return (unsigned long)-1; }
+      int be = __ftl_iconv_unit(p, width, 1) == 0xfeff, le = __ftl_iconv_unit(p, width, 0) == 0xfeff;
+      h->in_mark = 0;
+      if (be || le) {
+        h->from = (h->from & ~8) | (be ? 8 : 0);
+        *in += width, *inleft -= width;
+        continue;
+      }
+    }
+    int used = __ftl_iconv_get(h->from, p, *inleft, &c);
+    if (!used) { errno = dropped ? 84 : 22; return (unsigned long)-1; }
+    if (used < 0) {
+      if (!h->ignore) { errno = 84; return (unsigned long)-1; }
+      *in -= used, *inleft += used, dropped = 1;
+      continue;
+    }
+    if (!*outleft) { errno = 7; return (unsigned long)-1; }
+    unsigned char bytes[4];
+    if (h->out_mark) {
+      int mark = __ftl_iconv_put(h->to, 0xfeff, bytes);
+      if ((unsigned long)mark > *outleft) { errno = 7; return (unsigned long)-1; }
+      memcpy(*out, bytes, mark);
+      *out += mark, *outleft -= mark, h->out_mark = 0;
+    }
+    int len = __ftl_iconv_put(h->to, c, bytes);
+    if (!len && h->translit) len = __ftl_iconv_put(h->to, '?', bytes), ++replaced;
+    if (!len) {
+      if (!h->ignore) { errno = 84; return (unsigned long)-1; }
+      *in += used, *inleft -= used, dropped = 1;
+      continue;
+    }
+    if ((unsigned long)len > *outleft) { errno = 7; return (unsigned long)-1; }
+    memcpy(*out, bytes, len);
+    *out += len, *outleft -= len, *in += used, *inleft -= used;
+  }
+  if (dropped) { errno = 84; return (unsigned long)-1; }
+  return replaced;
+}
 //@section-cr netdb.h libintl.h
 struct protoent { char* p_name; char** p_aliases; int p_proto; };
 struct servent { char* s_name; char** s_aliases; int s_port; char* s_proto; };

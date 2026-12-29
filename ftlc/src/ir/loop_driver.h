@@ -3,12 +3,6 @@
 
 #pragma once
 
-#include "ir/cfg.h"
-#include "ir/facts.h"
-#include "ir/passes.h"
-#include "ir/util.h"
-#include "ir/x86_vops.h"
-
 namespace Ftl::IR {
 namespace {
 

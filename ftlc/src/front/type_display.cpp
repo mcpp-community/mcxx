@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -484,3 +488,5 @@ String Parser::display_struct_text(const Type* t) {
 }
 
 }
+
+}  // extern "C++"

@@ -1,12 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-namespace {
 
 bool is_zero_const(const Inst* v) {
     if (v->op == Op::Const) return v->imm == 0;
@@ -18,8 +19,6 @@ bool is_zero_const(const Inst* v) {
 bool is_runtime_named(const Function* g, StringView n) { return g && g->is_runtime && StringView(g->name) == n; }
 
 constexpr i64 vs_budget = 64;
-
-}
 
 bool promote_vector_buffers(Function& f) {
     auto candidate = [](const Inst* i) {
@@ -202,3 +201,5 @@ bool promote_vector_buffers(Function& f) {
 }
 
 }
+
+}  // extern "C++"

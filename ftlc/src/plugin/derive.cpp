@@ -1,14 +1,15 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#pragma once
-#include "front/lexer.h"
-#include "plugin/plugin.h"
-#include "support/diag.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
-static bool has_plugin_attribute(const Vec<Token>& t, usize from, usize to) {
+bool has_plugin_attribute(const Vec<Token>& t, usize from, usize to) {
     if (u32 ns = using_namespace(t, from, to)) return Plugin::find(interner().name(ns));
     for (usize k = from, d = 0; k + 1 < to; ++k) {
         d += usize(nesting(t[k].kind) > 0);
@@ -20,7 +21,7 @@ static bool has_plugin_attribute(const Vec<Token>& t, usize from, usize to) {
     return false;
 }
 
-static usize split_plugin_attributes(Vec<Token>& t, usize i, usize j, Vec<Token>& kept) {
+usize split_plugin_attributes(Vec<Token>& t, usize i, usize j, Vec<Token>& kept) {
     if (using_namespace(t, i + 2, j)) {
         kept.insert(kept.end(), t.begin() + i, t.begin() + (j + 2));
         return 0;
@@ -46,7 +47,7 @@ static usize split_plugin_attributes(Vec<Token>& t, usize i, usize j, Vec<Token>
     return start;
 }
 
-static void unknown_attribute_namespaces(const Vec<Token>& t, usize from, usize to) {
+void unknown_attribute_namespaces(const Vec<Token>& t, usize from, usize to) {
     bool u = using_namespace(t, from, to);
     for (usize k = from, d = 0; k + 1 < to; ++k) {
         d += usize(nesting(t[k].kind) > 0);
@@ -64,7 +65,7 @@ static void unknown_attribute_namespaces(const Vec<Token>& t, usize from, usize 
     }
 }
 
-static void plugin_attributes(LexResult& lx, usize from) {
+void plugin_attributes(LexResult& lx, usize from) {
     Vec<Token>& t = lx.tokens;
     static const u32 sym_union = interner().intern("union"), sym_mark = interner().intern("__ftl_derive"),
                      sym_final = interner().intern("final"), sym_public = interner().intern("public"),
@@ -300,12 +301,12 @@ static void plugin_attributes(LexResult& lx, usize from) {
             }
             if (error_shown) continue;
             if (templ) {
-                error(at, "plugin attribute `{}::{}` on a template is not supported by FTLC yet", pl->name,
+                error(at, "plugin attribute `{}::{}` on a template is not supported by mcxx yet", pl->name,
                       String(interner().name(name)));
                 continue;
             }
             if (in_block()) {
-                error(at, "plugin attribute `{}::{}` on a declaration in a function body is not supported by FTLC yet",
+                error(at, "plugin attribute `{}::{}` on a declaration in a function body is not supported by mcxx yet",
                       pl->name, String(interner().name(name)));
                 continue;
             }
@@ -369,3 +370,5 @@ static void plugin_attributes(LexResult& lx, usize from) {
 }
 
 }
+
+}  // extern "C++"

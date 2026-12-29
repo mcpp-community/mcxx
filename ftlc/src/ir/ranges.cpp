@@ -1,13 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/builder.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+module ftlc.ir;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-
-namespace {
 
 struct CheckRange {
     i64 lo, hi;
@@ -94,7 +94,6 @@ bool exact_range(Op op, const CheckRange& x, const CheckRange& y, Ty t, CheckRan
     if (!fits(lo, t) || !fits(hi, t)) return false;
     r = {static_cast<i64>(lo), i64(hi)};
     return true;
-}
 }
 
 bool fold_ranged_checks(Function& f) {
@@ -248,7 +247,6 @@ bool fold_ranged_checks(Function& f) {
     return changed;
 }
 
-namespace {
 bool as_less(Op op, Inst* a, Inst* b, Inst*& x, Inst*& y, bool& strict) {
     switch (op) {
         case Op::Slt: x = a, y = b, strict = true; return true;
@@ -275,7 +273,6 @@ bool guarded_below(const Block* entry, const Block* to, const Inst* c0, const In
     if (!as_less(op, c->ops[0], c->ops[1], x, y, strict) || y != n) return false;
     if (x == c0) return strict;
     return x->is_const() && c0->is_const() && (strict ? x->imm >= c0->imm : x->imm > c0->imm);
-}
 }
 
 bool fold_loop_bound_compares(Function& f) {
@@ -398,3 +395,5 @@ void expand_ovf(Function& f) {
 }
 
 }
+
+}  // extern "C++"

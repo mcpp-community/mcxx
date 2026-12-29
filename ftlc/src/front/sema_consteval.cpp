@@ -1,21 +1,21 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include <cmath>
-#include <cstdarg>
+module ftlc.front;
 
-#include "front/parser_impl.h"
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 String float_text(f64 d, bool single);
-namespace {
 
 String cfmt(const char* f, ...) __attribute__((format(printf, 1, 2)));
 String cfmt(const char* f, ...) {
     va_list ap;
-    va_start(ap, f);
+    __builtin_va_start(ap, f);
     String text = vformat(f, ap);
-    va_end(ap);
+    __builtin_va_end(ap);
     return text;
 }
 
@@ -462,7 +462,7 @@ struct ConstEval {
 
     [[gnu::noinline]] bool limit(const char* what) {
         memo_drop |= ok;
-        if (trace) stop(here(), String("constant evaluation exceeds FTLC's limit: ") + what);
+        if (trace) stop(here(), String("constant evaluation exceeds mcxx's limit: ") + what);
         return hard_fail();
     }
     usize count_at = eval_max_blocks;
@@ -3127,4 +3127,5 @@ void Parser::parse_lazy_for_eval(Func* f) {
 }
 
 }
-}
+
+}  // extern "C++"

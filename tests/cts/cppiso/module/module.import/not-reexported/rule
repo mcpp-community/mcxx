@@ -1,0 +1,1 @@
+An import that is not exported passes no names to importers.

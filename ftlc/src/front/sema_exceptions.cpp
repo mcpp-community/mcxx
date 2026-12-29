@@ -1,10 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
-namespace {
 
 void Parser::init_exceptions() {
     if (exc_active_) return;
@@ -109,13 +112,7 @@ Expr* Parser::exc_destroys(usize from, usize to, usize* pieces) {
             continue;
         }
         if (live_[i].exc_only) {
-            Var* v = live_[i].v;
-            Expr* obj = un(ExprKind::Deref, v->ty->base, var_ref(v, v->loc));
-            Expr* d = obj->ty->is_class() ? destroy(obj, false) : destroy_any(obj);
-            if (live_[i].sub || live_[i].vb_cond) d = as_subobject(obj->ty, d);
-            if (Var* c = live_[i].vb_cond ? live_[i].vb_cond : live_[i].unless)
-                d = when(bin(ExprKind::Eq, int_type, var_ref(c, v->loc), int_lit(0, int_type)), d, v->loc);
-            add(d);
+            add(exc_destroy_temp(live_[i]));
             continue;
         }
         add(exc_destroy_of(live_[i]));
@@ -735,4 +732,5 @@ void Parser::finish_exceptions() {
 }
 
 }
-}
+
+}  // extern "C++"

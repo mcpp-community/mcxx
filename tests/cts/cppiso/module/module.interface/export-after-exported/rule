@@ -1,0 +1,1 @@
+An exported entity may be redeclared and defined with or without export, and using-declarations may export it again.

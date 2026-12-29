@@ -1,8 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
+
 namespace Ftl {
-namespace {
 
 struct OrderedParam {
     const Type* t;
@@ -279,4 +284,5 @@ void Parser::using_member_templates(Type* cls, u32 name, Vec<TemplateDef*>& tds)
 }
 
 }
-}
+
+}  // extern "C++"

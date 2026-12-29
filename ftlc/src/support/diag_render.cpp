@@ -1,14 +1,15 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include <cstdarg>
-#include <unistd.h>
+module ftlc.base;
 
-#include "support/diag_state.h"
+import std.compat;
+import ftlc.sys;
+
+extern "C++" {
 
 namespace Ftl {
 
-namespace {
 const char* diag_kind_name(DiagKind k) {
     static const char* const names[] = {"generic",          "no-matching-call",      "no-such-member",
                                         "invalid-operands", "failed-conversion",     "unsatisfied-constraint",
@@ -17,12 +18,10 @@ const char* diag_kind_name(DiagKind k) {
     return names[int(k)];
 }
 
-}
-
 String vformat(const char* fmt, va_list ap) {
     char buf[4096];
     va_list again;
-    va_copy(again, ap);
+    __builtin_va_copy(again, ap);
     int n = std::vsnprintf(buf, sizeof buf, fmt, ap);
     if (n < 0) n = 0;
     String r;
@@ -33,25 +32,17 @@ String vformat(const char* fmt, va_list ap) {
         std::vsnprintf(r.data(), r.size(), fmt, again);
         r.resize(usize(n));
     }
-    va_end(again);
+    __builtin_va_end(again);
     return r;
 }
 String fmt_printf(const char* fmt, ...) {
     va_list ap;
-    va_start(ap, fmt);
+    __builtin_va_start(ap, fmt);
     String r = vformat(fmt, ap);
-    va_end(ap);
+    __builtin_va_end(ap);
     return r;
 }
 
-namespace {
-
-struct Message {
-    const char* fmt;
-    va_list* ap;
-    InitList<FmtArg> args;
-    String text() const { return ap ? vformat(fmt, *ap) : fmt_args(fmt, args); }
-};
 
 struct FmtTestOut {
     char buf[64] = {};
@@ -94,9 +85,6 @@ static_assert(fmt_test_check<int>("%d %d") == FmtCount);
 static_assert(fmt_test_check<int, int>("%d") == FmtCount);
 static_assert(fmt_test_check<int>("%n") == FmtConversion);
 
-struct Style {
-    const char *reset, *bold, *dim, *red, *yellow, *cyan, *blue, *green, *kw, *ty, *num, *str, *com;
-};
 const Style& palette() {
     static const Style on{"\x1b[0m",    "\x1b[1m",    "\x1b[2m",    "\x1b[1;31m", "\x1b[1;33m",
                           "\x1b[1;36m", "\x1b[1;34m", "\x1b[1;32m", "\x1b[35m",   "\x1b[34m",
@@ -278,14 +266,9 @@ u32 digits(u32 n) {
 
 const Vec<LineMapEntry>* line_map = nullptr;
 const char* input_path = "<input>";
-struct ForeignLine {
-    String file;
-    u32 line;
-};
 Vec<ForeignLine> foreign_lines;
-constexpr u32 foreign_base = diag_foreign_base;
 const Vec<LineMark>* line_marks = nullptr;
-void map_line(u32 line, const char** file, u32* out_line, bool presumed = true) {
+void map_line(u32 line, const char** file, u32* out_line, bool presumed) {
     *file = input_path;
     *out_line = line;
     if (line >= foreign_base && line - foreign_base < foreign_lines.size()) {
@@ -298,24 +281,21 @@ void map_line(u32 line, const char** file, u32* out_line, bool presumed = true) 
         *out_line = line - best->first + best->orig_line;
     }
     if (!presumed || !line_marks || line_marks->empty()) return;
-    auto m = std::lower_bound(line_marks->begin(), line_marks->end(), line,
-                              [](const LineMark& k, u32 l) { return k.from < l; });
-    while (m != line_marks->begin()) {
+    static thread_local Accel::LineMarkIndex marks;
+    const LineMark* m = marks.before(*line_marks, line, *file, [](u32 from) {
         const char* f;
         u32 l;
-        map_line((--m)->from, &f, &l, false);
-        if (std::strcmp(f, *file) != 0) continue;
-        *out_line = u32(max<i64>(*out_line + m->delta, 1));
-        if (!m->file.empty()) *file = m->file.c_str();
-        return;
-    }
+        map_line(from, &f, &l, false);
+        return StringView(f);
+    });
+    if (!m) return;
+    *out_line = u32(max<i64>(*out_line + m->delta, 1));
+    if (!m->file.empty()) *file = m->file.c_str();
 }
 
 bool user_context() { return diag_state().src && (!diag_ctx.user_code || diag_ctx.user_code(diag_ctx.self)); }
 
-void gutter(
-    String& out, u32 width, StringView num, const char* bar = "\xe2\x94\x82", const char* color = palette().dim
-) {
+void gutter(String& out, u32 width, StringView num, const char* bar, const char* color) {
     out += color;
     out.append(width + 1 - min<usize>(width + 1, num.size()), ' ');
     out += num;
@@ -639,7 +619,7 @@ String render_text(Diagnostic& g, SrcLoc head) {
     const char* sev = is_error ? s.red : s.yellow;
     out += s.bold;
     if (head.line) out += String(file) + ":" + std::to_string(line) + ":" + std::to_string(head.col) + ":";
-    else out += "ftlc:";
+    else out += "mcxx:";
     out += s.reset;
     out += ' ';
     out += sev;
@@ -684,7 +664,7 @@ String render_text(Diagnostic& g, SrcLoc head) {
     }
     auto help = [&] {
         bool fixable = !g.fix.empty() && fix_prepare(g, g.loc, g.snippet && !g.in_library);
-        if (!g.help.empty()) append_note_line(out, "help", s.cyan, fixable ? g.help + " (ftlc --fix)" : g.help, width);
+        if (!g.help.empty()) append_note_line(out, "help", s.cyan, fixable ? g.help + " (mcxx --fix)" : g.help, width);
         if (!g.fix.empty()) fix_commit(out, g, width);
     };
     if (!g.help_at) help();
@@ -840,8 +820,6 @@ String render_json(Diagnostic& g, SrcLoc head) {
     return out;
 }
 
-}
-
 void diag_driver_message(bool error, StringView text) {
     String out;
     if (diag_state().format == DiagFormat::Json) {
@@ -849,7 +827,7 @@ void diag_driver_message(bool error, StringView text) {
         out += "\"file\":null,\"line\":0,\"col\":0,\"message\":";
         json_str(out, text);
         out += ",\"notes\":[],\"fixits\":[]}\n";
-    } else out = String(error ? "ftlc: error: " : "ftlc: warning: ") + String(text) + "\n";
+    } else out = String(error ? "mcxx: error: " : "mcxx: warning: ") + String(text) + "\n";
     std::fwrite(out.data(), 1, out.size(), stderr);
 }
 bool diag_json() { return diag_state().format == DiagFormat::Json; }
@@ -886,3 +864,5 @@ String fmt_args(const char* fmt, InitList<FmtArg> args) {
     return std::move(out.s);
 }
 }
+
+}  // extern "C++"

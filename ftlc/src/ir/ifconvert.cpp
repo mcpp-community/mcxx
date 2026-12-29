@@ -1,16 +1,13 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include <bit>
-#include <optional>
+module ftlc.ir;
 
-#include "ir/builder.h"
-#include "ir/cfg.h"
-#include "ir/passes.h"
-#include "ir/util.h"
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
-namespace {
 
 struct ArmLimits {
     usize arm_insts, total_insts, selects;
@@ -22,18 +19,13 @@ bool hoistable(const Inst* i, bool floats = false, bool wide = true) {
     if (rounding_math && raises_fp_flag(i)) return false;
     if (!wide && (i->ty == Ty::V256 || i->ty == Ty::V512)) return false;
     if (is_int_alu(i->op)) return true;
-#define FTL_FLOAT_OPS(b) (b(Op::FAdd) | b(Op::FSub) | b(Op::FMul) | b(Op::FNeg) | b(Op::FAbs) | b(Op::FConst))
-    if (floats && (i->ty == Ty::F32 || i->ty == Ty::F64)
-        && op_in(i->op, FTL_FLOAT_OPS(op_bit_lo), FTL_FLOAT_OPS(op_bit_hi)))
-        return true;
-#undef FTL_FLOAT_OPS
+    static constexpr OpSet float_ops{Op::FAdd, Op::FSub, Op::FMul, Op::FNeg, Op::FAbs, Op::FConst};
+    if (floats && (i->ty == Ty::F32 || i->ty == Ty::F64) && float_ops.has(i->op)) return true;
     if (floats && i->op == Op::FToSI && (i->ops[0]->ty == Ty::F32 || i->ops[0]->ty == Ty::F64))
         return true;
-#define FTL_SAFE(b) \
-    (b(Op::Mul) | b(Op::Ctz) | b(Op::Clz) | b(Op::FMin) | b(Op::FMax) | b(Op::Const) | b(Op::GlobalAddr) \
-     | b(Op::StrAddr) | b(Op::Select))
-    return op_in(i->op, FTL_SAFE(op_bit_lo), FTL_SAFE(op_bit_hi));
-#undef FTL_SAFE
+    static constexpr OpSet safe_ops{
+        Op::Mul, Op::Ctz, Op::Clz, Op::FMin, Op::FMax, Op::Const, Op::GlobalAddr, Op::StrAddr, Op::Select};
+    return safe_ops.has(i->op);
 }
 
 bool converts_to_int(const Block* arm) {
@@ -273,8 +265,6 @@ bool hoist_common_arm_code(Function& f) {
     }
     if (changed) rep.apply(f);
     return changed;
-}
-
 }
 
 static bool score_update(const Block* j, const Inst* c, usize k_t, usize k_e) {
@@ -519,7 +509,6 @@ bool fold_branch_selects(Function& f) {
     return changed;
 }
 
-namespace {
 template <usize N, bool Dedup, class Visit> bool walk_operands(const Inst* from, Visit visit) {
     const Inst* work[N];
     usize n = 0, seen = 0;
@@ -587,7 +576,6 @@ struct LoadedStep {
         return 0;
     }
 };
-}
 
 static bool chased(const Inst* s) {
     for (int k = 1; k <= 2; ++k) {
@@ -668,7 +656,6 @@ bool branch_loaded_steps(Function& f) {
     return changed;
 }
 
-namespace {
 struct Recurrence {
     static constexpr int none = -100;
     static int depth(const Inst* x, const Inst* p, const Block* b, int budget) {
@@ -720,7 +707,6 @@ struct Recurrence {
         return side;
     }
 };
-}
 
 bool recurrent_select(const Inst* s) {
     const Block* b = s->block;
@@ -818,7 +804,6 @@ bool branch_recurrent_selects(Function& f) {
     return changed;
 }
 
-namespace {
 struct Linear {
     i64 coef, lo, hi;
 };
@@ -867,7 +852,6 @@ Optional<Linear> linear_in(const Inst* x, const Inst* p, int depth) {
         }
         default: return std::nullopt;
     }
-}
 }
 
 bool prefetch_tree_descents(Function& f) {
@@ -953,12 +937,10 @@ bool prefetch_search_probes(Function& f) {
             if (v->is_const() || header_phi(v)) return true;
             if (!v->block || !body.contains(v->block)) return v->op != Op::Phi || dominates(v->block, h);
             if (depth == 0 || (v->ty != Ty::I64 && v->ty != Ty::I32)) return false;
-#define FTL_CHEAP(b) \
-    (b(Op::Add) | b(Op::Sub) | b(Op::Mul) | b(Op::Shl) | b(Op::Shr) | b(Op::And) | b(Op::SExt) | b(Op::ZExt) \
-     | b(Op::Trunc))
-            return op_in(v->op, FTL_CHEAP(op_bit_lo), FTL_CHEAP(op_bit_hi))
+            static constexpr OpSet cheap_ops{
+                Op::Add, Op::Sub, Op::Mul, Op::Shl, Op::Shr, Op::And, Op::SExt, Op::ZExt, Op::Trunc};
+            return cheap_ops.has(v->op)
                 && std::all_of(v->ops.begin(), v->ops.end(), [&](const Inst* o) { return self(self, o, depth - 1); });
-#undef FTL_CHEAP
         };
         auto candidates = [&](auto& self, Inst* v, int k, const Inst*& cond, Vec<Inst*>& out, int depth) -> bool {
             if (cheap(cheap, v, 6)) {
@@ -1086,3 +1068,5 @@ bool prefetch_search_probes(Function& f) {
 }
 
 }
+
+}  // extern "C++"

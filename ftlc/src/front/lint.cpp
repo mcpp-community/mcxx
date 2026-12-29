@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -176,15 +180,6 @@ void Parser::warn_write_strings(const Expr* e, const Type* to) {
         warning(Warn::WriteStrings, e->loc, "ISO C++ forbids converting a string constant to '{}'", Types::display(to));
 }
 
-[[gnu::always_inline]] void Parser::check_implicit_conv(Expr* e, Type* to) {
-    if (implicit_conv_candidate(e, to)) [[unlikely]]
-        implicit_conv_test(e, to);
-    if (to->mem_of && e->ty && e->ty->mem_of) [[unlikely]]
-        mem_ptr_conv_check(e, to);
-    if (!int_divs_.empty() && to->is_float()) [[unlikely]]
-        check_int_division(e, to);
-}
-
 [[gnu::noinline]] void Parser::mem_ptr_conv_check(Expr* e, Type* to) {
     Type* f = e->ty;
     bool fn = f->kind == TypeKind::Ptr && to->kind == TypeKind::Ptr && f->base->kind == TypeKind::Func
@@ -209,12 +204,6 @@ void Parser::warn_write_strings(const Expr* e, const Type* to) {
     if (!fn && f->mem_of->sd == to->mem_of->sd && qual_converts(f, to)) return;
     diag_kind(DiagKind::FailedConversion, {{DiagEntity::Type, f}, {DiagEntity::Type, to}});
     fatal(e->loc, "cannot convert '{}' to '{}'", Types::display(f), Types::display(to));
-}
-
-[[gnu::always_inline]] bool Parser::implicit_conv_candidate(const Expr* e, const Type* to) {
-    const Type* f = e->ty;
-    return f && (u8(u8(f->kind) - u8(TypeKind::Ptr)) <= 2
-                 || to->kind == TypeKind::Ptr);
 }
 
 [[gnu::noinline]] void Parser::implicit_conv_test(Expr* e, Type* to) {
@@ -543,11 +532,6 @@ bool Parser::nested_declarator() const {
     if (t1 == Tok::LBrack) return paren_array_declarator(0);
     return t1 == Tok::Ident && (peek(2).kind == Tok::LBrack || (!cxx() && peek(2).kind == Tok::LParen))
         && !is_type_start(1);
-}
-
-bool Parser::lib_attr_ahead() const {
-    const Token& t = toks_[pos_];
-    return t.kind == Tok::Ident ? t.sym == S___attribute__ : t.kind == Tok::LBrack && toks_[pos_ + 1].kind == Tok::LBrack;
 }
 
 void Parser::lint_install() {
@@ -1112,12 +1096,10 @@ void Parser::scan_virtual_in_ctor(Func* f, usize from, usize to) {
     }
 }
 
-namespace {
 struct CmpHit {
     usize ret = 0, op = 0, end = 0;
     bool negated = false;
 };
-}
 
 void Parser::lint_bad_comparators() {
     if (!warn_on(Warn::BadComparator) || user_start_ >= toks_.size() || !(prog_.cxx || unit_langs_)) return;
@@ -1301,12 +1283,10 @@ void Parser::lint_bad_comparators() {
     }
 }
 
-namespace {
 struct FallItem {
     const Stmt* label;
     const Stmt* st;
 };
-}
 
 static bool fall_case_block(const Stmt* s) {
     return s && s->kind == StmtKind::Block && !s->list().empty() && s->list()[0]
@@ -1666,7 +1646,6 @@ void Parser::note_container_call(usize dot, Type* recv, u32 name) {
     container_calls_.push_back({static_cast<u32>(dot), recv, fn_});
 }
 
-namespace {
 usize container_chain_start(const Vec<Token>& t, usize lo, usize last) {
     usize k = last;
     for (int n = 0; n < 64; ++n) {
@@ -1724,7 +1703,6 @@ usize container_npos_before(const Vec<Token>& t, usize lo, usize last) {
            && npos_scope(interner().name(t[k - 2].sym)))
         k -= 2;
     return k < last ? k : SIZE_MAX;
-}
 }
 
 void Parser::check_container_calls() {
@@ -2211,3 +2189,5 @@ void Parser::lint_unused_fields() {
 }
 
 }
+
+}  // extern "C++"

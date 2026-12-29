@@ -1,11 +1,15 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "backend/backend.h"
+module ftlc.codegen;
+
+import std.compat;
+
+#if defined(FTL_OS_LINUX) || defined(FTL_OS_WINDOWS) || defined(FTL_OS_MACOS)
+
+extern "C++" {
 
 namespace Ftl::Backend {
-
-namespace {
 
 void cstr(String& o, StringView s) {
     o.append(s);
@@ -202,7 +206,7 @@ String info_section(const LinkImage& img, u64 text, Files& files, const IR::Modu
     put_le<u32>(o, 0);
     o += '\x08';
     put_uleb(o, AbbrevCu);
-    cstr(o, "FTLC");
+    cstr(o, "mcxx");
     put_le<u16>(o, img.cxx ? 0x0004 : 0x000c);
     cstr(o, img.input ? img.input : "");
     String cwd = current_dir();
@@ -336,8 +340,6 @@ String info_section(const LinkImage& img, u64 text, Files& files, const IR::Modu
     return o;
 }
 
-}
-
 Vec<Pair<const char*, String>> dwarf_sections(
     const LinkImage& img, u64 text, const IR::Module& m, const Vec<u64>& glob_addr
 ) {
@@ -355,3 +357,7 @@ Vec<Pair<const char*, String>> dwarf_sections(
 }
 
 }
+
+}  // extern "C++"
+
+#endif

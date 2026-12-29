@@ -1,47 +1,14 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/passes.h"
+module ftlc.ir;
 
-#include "ir/util.h"
-#include "ir/x86_vops.h"
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl::IR {
 
-template <class Pieces>
-static int word_bytes(const Pieces& ps, usize most) {
-    if (!target_floats_in_own_registers || ps.size() < 2 || ps.size() > most) return 8;
-    for (usize k = 0; k < ps.size(); ++k)
-        if (ps[k].mem != Ty::F32 || usize(ps[k].offset) != 4 * k) return 8;
-    return 4;
-}
-constexpr usize most_arg_words = 4, most_ret_words = 2;
-template <class Pieces>
-static int reg_words(const Pieces& ps, Ty* ty, bool* pair, usize most) {
-    int bytes = word_bytes(ps, most);
-    for (int w = 0; w < 4; ++w) ty[w] = Ty::None, pair[w] = false;
-    if (ps.size() == 1 && ps[0].mem == Ty::V128) return ty[0] = Ty::V128, 1;
-    int n = 0, nf32[4] = {}, nf64[4] = {}, nint[4] = {};
-    bool wide[4] = {}, f32_odd[4] = {};
-    for (const Function::RetPiece& p : ps) {
-        int w = p.offset / bytes;
-        n = max(n, w + 1);
-        if (p.mem == Ty::F32) ++nf32[w], f32_odd[w] |= p.offset % bytes != 0;
-        else if (p.mem == Ty::F64) ++nf64[w];
-        else ++nint[w];
-        wide[w] |= p.offset % 8 + ty_size(p.mem) > 4;
-    }
-    for (int w = 0; w < n; ++w) {
-        if (!nint[w] && nf64[w] == 1 && !nf32[w]) ty[w] = Ty::F64;
-        else if (!nint[w] && !nf64[w] && nf32[w] == 1 && !f32_odd[w]) ty[w] = Ty::F32;
-        else if (target_has_x86_vector_ops && !nint[w] && !nf64[w] && nf32[w] == 2) ty[w] = Ty::F64, pair[w] = true;
-        else if (!nf32[w] && !nf64[w] && !nint[w]) ty[w] = Ty::I64;
-        else ty[w] = wide[w] ? Ty::I64 : Ty::I32;
-    }
-    return n;
-}
-
-namespace {
 Inst* float_lane(IRBuilder& ib, Inst* x) {
     Inst* s = ib.make(Op::Splat, Ty::V128, {x});
     s->mem = x->ty;
@@ -123,7 +90,6 @@ void pack_words(
     }
     for (int k = 0; k < 4; ++k)
         if (!w[k] && wty[k] != Ty::None) w[k] = ib.constant(wty[k], 0);
-}
 }
 
 static bool only_addressed(const Function& f, usize k) {
@@ -435,3 +401,5 @@ void return_in_registers(Module& m, bool calls_listed) {
 }
 
 }
+
+}  // extern "C++"

@@ -1,18 +1,14 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "ir/passes.h"
+module ftlc.ir;
 
-#include <cstring>
+import std.compat;
 
-#include "ir/alias.h"
-#include "ir/cfg.h"
-#include "ir/util.h"
-#include "ir/x86_vops.h"
+extern "C++" {
 
 namespace Ftl::IR {
 
-namespace {
 struct VKey {
     i64 imm;
     i32 a, b, c;
@@ -32,7 +28,6 @@ struct VKeyHash {
         return usize(h ^ (h >> 31));
     }
 };
-}
 
 static bool canonicalize_constants(Function& f, Replacer* into) {
     usize clean_to = 1;
@@ -133,7 +128,6 @@ static bool canonicalize_constants(Function& f, Replacer* into) {
 
 void canonicalize_constants(Function& f) { canonicalize_constants(f, nullptr); }
 
-namespace {
 class ScopedValueTable {
    public:
     ScopedValueTable(const ScopedValueTable&) = delete;
@@ -218,9 +212,7 @@ class ScopedValueTable {
     Vec<usize> log_;
     usize mask_, cap_;
 };
-}
 
-namespace {
 class CellVersions {
    public:
     CellVersions(const CellVersions&) = delete;
@@ -291,7 +283,6 @@ class CellVersions {
     usize cap_, mask_;
     u32 stamp_;
 };
-}
 
 static i64 low_bits(u64 x, u32 bits, bool sgn) {
     u64 low = x & ((1ULL << bits) - 1);
@@ -1302,3 +1293,5 @@ void propagate_equalities(Function& f) {
 }
 
 }
+
+}  // extern "C++"

@@ -8,8 +8,6 @@
 #include "../support/sha256.h"
 #include "embed.h"
 
-namespace {
-
 namespace fs = std::filesystem;
 using std::string, std::string_view;
 
@@ -25,8 +23,6 @@ void write_if_changed(const fs::path& path, const string& text) {
     std::ofstream(tmp, std::ios::binary) << text;
     fs::rename(tmp, path, error);
     if (error) die("cannot write " + path.string());
-}
-
 }
 
 int main(int argc, char** argv) {

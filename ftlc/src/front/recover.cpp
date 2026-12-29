@@ -1,7 +1,16 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-#include "front/parser_impl.h"
+module;
+
+#include <csetjmp>
+#include <setjmp.h>
+
+module ftlc.front;
+
+import std.compat;
+
+extern "C++" {
 
 namespace Ftl {
 
@@ -132,7 +141,7 @@ void Parser::guarded_statement(Vec<Stmt*>& out, bool contract) {
     volatile usize n_live = live_.size(), n_break = break_depth_.size(), n_cont = cont_depth_.size(),
                    n_sw = switches_.size();
     volatile usize n_usings = block_usings_.size(), n_defining = defining_.size(), n_inst = instantiating_.size();
-    volatile usize n_hidden = hidden_entries_.size();
+    volatile usize n_hidden = hidden_entries_.size(), n_views = views_.size();
     u32 n_undo = undo_log.n;
     usize s_mark = stmt_temp_mark_;
     jmp_buf here;
@@ -151,6 +160,7 @@ void Parser::guarded_statement(Vec<Stmt*>& out, bool contract) {
     bool nested = fn_ != st.fn_ || cur_class_ != st.cur_class_ || floor_ != st.floor_;
     undo_log.replay(n_undo);
     unhide_entries(n_hidden);
+    unwind_views(n_views, n_scopes);
     while (scopes_.size() > n_scopes) pop_scope();
     if (temps_.size() > n_temps) temps_.resize(n_temps);
     if (lambdas_.size() > n_lambdas) lambdas_.resize(n_lambdas);
@@ -178,7 +188,7 @@ void Parser::guarded_top_level() {
     volatile usize n_scopes = scopes_.size(), n_temps = temps_.size(), n_lambdas = lambdas_.size(),
                    n_queue = lazy_queue_.size();
     volatile usize n_live = live_.size(), n_defining = defining_.size(), n_inst = instantiating_.size();
-    volatile usize n_hidden = hidden_entries_.size(), n_bodies = outer_bodies_.size();
+    volatile usize n_hidden = hidden_entries_.size(), n_bodies = outer_bodies_.size(), n_views = views_.size();
     u32 n_undo = undo_log.n;
     int sv_decl_ns = decl_ns_, sv_class_depth = class_body_depth_;
     Type *sv_outer = nested_outer_, *sv_friend = friend_class_;
@@ -201,6 +211,7 @@ void Parser::guarded_top_level() {
     bool nested = fn_ != st.fn_;
     undo_log.replay(n_undo);
     unhide_entries(n_hidden);
+    unwind_views(n_views, n_scopes);
     while (scopes_.size() > n_scopes) pop_scope();
     if (temps_.size() > n_temps) temps_.resize(n_temps);
     if (lambdas_.size() > n_lambdas) lambdas_.resize(n_lambdas);
@@ -227,3 +238,5 @@ void Parser::guarded_top_level() {
 }
 
 }
+
+}  // extern "C++"

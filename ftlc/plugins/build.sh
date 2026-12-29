@@ -7,7 +7,7 @@ set -e
 mcxx=$(command -v "${MCXX:-mcxx}") || { echo "plugins/build.sh: no mcxx: install it or set MCXX" >&2; exit 1; }
 case $mcxx in /*) ;; *) mcxx=$PWD/$mcxx ;; esac
 cd "$(dirname "$0")/../.."
-top=$PWD flags="-std=c++23 -O3" memo=
+top=$PWD flags="-std=c++23 -O3 -DFTL_ARCH_X64 -DFTL_OS_LINUX" memo=  # the target: x86-64 Linux
 [ -f ftlc/plugins/ftlc_plugins.inc ] || printf '#include "%s"\n' data/json.cpp data/csv.cpp data/toml.cpp sql/sql.cpp \
     regex/re.cpp si/si.cpp soa/soa.cpp layout/layout.cpp > ftlc/plugins/ftlc_plugins.inc
 

@@ -1,0 +1,19 @@
+// Apache License 2.0, see LICENSE-APACHE
+// Copyright (c) 2026 mcpp-community
+
+// mkimage.cpp includes the embedded runtime, which mkembed writes.
+import std;
+import mcpp;
+
+int main() {
+    const std::string root = std::string(std::getenv("MCPP_MANIFEST_DIR")) + "/../..";
+    const std::string gen = std::string(mcpp::out_dir()) + "/gen";
+
+    const std::string cmd = std::string(mcpp::dep_bin("mkembed", "mkembed")) + " " + root + "/ftlc/src " + gen;
+    if (std::system(cmd.c_str()) != 0) return 1;
+
+    mcpp::include_dir(gen.c_str());
+    mcpp::rerun_if_changed_glob("../../ftlc/src/rt/**");
+    // The runtime takes parts from modules/opt.
+    mcpp::rerun_if_changed_glob("../../modules/opt/containers/**");
+}

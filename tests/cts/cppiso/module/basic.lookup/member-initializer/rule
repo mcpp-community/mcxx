@@ -1,0 +1,1 @@
+A default member initializer is looked up in the class, whatever the user declares.

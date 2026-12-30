@@ -1,0 +1,1 @@
+Exporting an unnamed enumeration does not export a typedef of a fundamental type declared without export.

@@ -1,0 +1,1 @@
+Nothing inside an exported block or namespace may have internal linkage.

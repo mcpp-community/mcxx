@@ -1,0 +1,1 @@
+A type of a global module fragment does not disturb other units that include the same header.

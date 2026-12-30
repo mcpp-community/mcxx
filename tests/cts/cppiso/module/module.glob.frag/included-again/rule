@@ -1,0 +1,1 @@
+A unit that includes a header itself uses its declarations, whatever global module fragments also include it.

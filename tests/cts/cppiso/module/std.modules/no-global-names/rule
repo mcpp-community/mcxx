@@ -1,0 +1,1 @@
+import std does not declare the C names in the global namespace.

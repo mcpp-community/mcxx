@@ -1,0 +1,1 @@
+A type that is not exported but reachable through an exported function has usable members.

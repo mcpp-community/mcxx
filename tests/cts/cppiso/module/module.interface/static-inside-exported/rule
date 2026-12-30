@@ -1,0 +1,1 @@
+`static` members and locals of what is exported keep their meaning: only internal linkage cannot be exported.

@@ -1,0 +1,1 @@
+A class template of a module keeps its using-directives when an importer completes it after naming it.

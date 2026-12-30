@@ -1,0 +1,31 @@
+# Apache License 2.0, see LICENSE-APACHE
+# Copyright (c) 2026 mcpp-community
+
+# Cases of verify.py compare whose bytes differ from the baseline on purpose. They must still behave the same.
+
+# The unordered containers (modules/opt/containers); the baseline compiler uses them.
+all_headers.cpp
+app.cpp
+containers.cpp
+sorts.cpp
+ftlc-self-compile
+
+# unique_ptr deletes through one function that sees only non-null pointers (ftlc/src/rt/prelude/memory.hpp).
+aligned.cpp
+classes.cpp
+exceptions.cpp
+
+# The cleanups of the sites that may throw share their blocks (ftlc/src/ir/lower.cpp), so programs with cleanups are smaller.
+algorithms_catch.cpp
+algorithms.cpp
+args.cpp
+files.cpp
+fmt_all.cpp
+format.cpp
+modern.cpp
+options.cpp
+options_threads.cpp
+regex_exc.cpp
+registry.cpp
+registry_threads.cpp
+strings.cpp

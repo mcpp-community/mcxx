@@ -1,0 +1,17 @@
+mkdirat(AT_FDCWD, "sub", 0755): 0 0
+mknod("fifo", S_IFIFO | 0600, 0): 0 0
+fifo 1
+lutimes("ln", tv): 0 0
+ln 1000 2000
+futimesat(AT_FDCWD, "fifo", tv): 0 0
+fifo 1000 2000
+process_vm_readv(getpid(), &here, 1, &there, 1, 0): 8 0
+read payload
+unshare(0): 0 0
+setns(-1, 0): -1 9
+mount -1
+umount2 -1
+ioctl(fd, SIOCGIFFLAGS, &req): 0 0
+lo loopback 1, ifreq 40 bytes
+calls 316 317 307 322
+flags 50020000 44000 80000000

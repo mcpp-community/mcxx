@@ -1,0 +1,1 @@
+A using-declaration without export adds no exported name, even when the variable it names is exported.

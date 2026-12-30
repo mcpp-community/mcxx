@@ -1,0 +1,1 @@
+A class cannot be exported after it was first declared without export.

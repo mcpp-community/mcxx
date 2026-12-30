@@ -1,0 +1,1 @@
+Clang rejects a second 'export' after a definition written without it.

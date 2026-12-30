@@ -1,0 +1,24 @@
+UTF-8 <- utf8 room 64: 0 0 used 10: 41 c3 a9 e2 82 ac f0 9f 98 80
+UTF-16 <- utf8 room 64: 0 0 used 10: ff fe 41 00 e9 00 ac 20 3d d8 00 de
+UTF-16LE <- utf8 room 64: 0 0 used 10: 41 00 e9 00 ac 20 3d d8 00 de
+UTF-16BE <- utf8 room 64: 0 0 used 10: 00 41 00 e9 20 ac d8 3d de 00
+UTF-32 <- utf8 room 64: 0 0 used 10: ff fe 00 00 41 00 00 00 e9 00 00 00 ac 20 00 00 00 f6 01 00
+UTF-32LE <- utf8 room 64: 0 0 used 10: 41 00 00 00 e9 00 00 00 ac 20 00 00 00 f6 01 00
+UTF-32BE <- utf8 room 64: 0 0 used 10: 00 00 00 41 00 00 00 e9 00 00 20 ac 00 01 f6 00
+WCHAR_T <- utf8 room 64: 0 0 used 10: 41 00 00 00 e9 00 00 00 ac 20 00 00 00 f6 01 00
+UTF-8 <- UTF-16 room 64: 0 0 used 4: 41
+UTF-8 <- UTF-16 room 64: 0 0 used 4: 41
+UTF-8 <- UTF-16 room 64: 0 0 used 4: 41 42
+UTF-8 <- UTF-16BE room 64: 0 0 used 4: f0 9f 98 80
+UTF-8 <- UTF-16LE room 64: -1 22 used 0:
+UTF-8 <- UTF-16LE room 64: -1 84 used 0:
+UTF-16LE <- UTF-8 room 5: -1 7 used 3: 41 00 e9 00
+UTF-16LE <- UTF-8 room 64: -1 22 used 1: 61 00
+UTF-16LE <- UTF-8 room 64: -1 84 used 1: 61 00
+ASCII <- UTF-8 room 64: -1 84 used 1: 41
+ASCII//IGNORE <- UTF-8 room 64: -1 84 used 10: 41
+ISO-8859-1 <- UTF-8 room 64: -1 84 used 3: 41 e9
+UTF-8 <- ISO-8859-1 room 64: 0 0 used 2: c3 a9 7a
+ASCII <- ASCII room 64: -1 84 used 1: 61
+ISO-8859-1 <- UTF-8 room 2: -1 7 used 2: 61 62
+open UTF-8 no-such-set: 22

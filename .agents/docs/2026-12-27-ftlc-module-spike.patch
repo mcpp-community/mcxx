@@ -1,0 +1,130 @@
+--- a/src/front/parse_decls.cpp
++++ b/src/front/parse_decls.cpp
+@@ -1489,7 +1489,7 @@
+             odr_differs(slot->sd->def_pos, k, name, loc);
+             slot = nullptr;
+         }
+-    if (view_filter_ && slot && cxx() && !anon && depth() == 0 && class_body_depth_ == 0 && !in_runtime())
++    if (view_filter_ && !module_interface_ && slot && cxx() && !anon && depth() == 0 && class_body_depth_ == 0 && !in_runtime())
+         tu_view_decls_[slot].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line)});
+     if (tu_main_lines_ && (!anon || td_anon) && depth() == 0 && !nested_outer_ && in_tu_main(loc))
+         if (auto prev = tu_prev_tags_.find(key); prev != tu_prev_tags_.end() && (!slot || slot == prev->second.t)) {
+@@ -1550,7 +1550,7 @@
+         if ((!anon || td_anon) && depth() == 0 && in_tu_main(loc)) tu_tag(key, slot, loc);
+     }
+     Type* st = slot;
+-    if (view_filter_ && cxx() && !anon && class_body_depth_ > 0 && !st->sd->outer && !fn_ && !in_runtime())
++    if (view_filter_ && !module_interface_ && cxx() && !anon && class_body_depth_ > 0 && !st->sd->outer && !fn_ && !in_runtime())
+         tu_view_decls_[st].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line)});
+     if (!anon && !lx_.attrs.empty()) {
+         auto it = std::ranges::lower_bound(lx_.attrs, name_pos, {}, &LexResult::AttrRec::at);
+@@ -5450,20 +5450,22 @@
+ }
+ 
+ bool Parser::import_std() {
+-    bool import = is_ident(sym_import_kw_);
+-    if (!import && !is_ident(sym_export_) && !is_ident(sym_module_)) return false;
+-    if (lookup(peek().sym)) return false;
+-    Tok k = peek(1).kind;
+-    if (import && k == Tok::Ident && peek(1).sym == S_std) {
+-        usize n = peek(2).kind == Tok::Dot && is_ident(sym_compat_, 3) ? 4 : 2;
+-        if (peek(n).kind == Tok::Semi) {
+-            pos_ += n + 1;
+-            return true;
+-        }
++    bool exp = is_ident(sym_export_);
++    usize at = exp ? 1 : 0;
++    bool mod = is_ident(sym_module_, at), imp = is_ident(sym_import_kw_, at);
++    if (!exp && !mod && !imp) return false;
++    if (!exp && lookup(peek().sym)) return false;
++    if (mod || imp) {
++        Tok k = peek(at + 1).kind;
++        if (k != Tok::Ident && k != Tok::Colon && !(mod && k == Tok::Semi)) return false;
++        bool named = false;
++        while (!is(Tok::Semi) && !is(Tok::Eof)) named |= is(Tok::Colon), next();
++        next();
++        if (mod && (exp || named) && k == Tok::Ident) module_interface_ = true;
++        return true;
+     }
+-    bool name_next = k == Tok::Ident || k == Tok::Colon;
+-    if (import ? !name_next && k != Tok::Lt && k != Tok::StrLit : is_ident(sym_module_) && !name_next && k != Tok::Semi) return false;
+-    fatal_unsupported(peek().loc(), Unsupported::modules);
++    next();
++    return true;
+ }
+ 
+ bool Parser::import_decl() {
+@@ -5906,7 +5908,7 @@
+                 declare(n, EntryKind::Namespace, nullptr, id, peek().loc());
+                 cur_ns_ = id;
+             }
+-            if (view_filter_ && !in_runtime() && cxx()) {
++            if (view_filter_ && !module_interface_ && !in_runtime() && cxx()) {
+                 auto& v = tu_view_decls_[ns_view_key(cur_ns_)];
+                 Pair<u32, u32> at = {static_cast<u32>(tu_count_), read_of_line(peek().loc().line)};
+                 if (v.empty() || v.back() != at) v.push_back(at);
+--- a/src/front/parser.cpp
++++ b/src/front/parser.cpp
+@@ -1480,7 +1480,8 @@
+                 break;
+             }
+     }
+-    undo_unit_edits(unit_undo_);
++    if (module_interface_) unit_undo_.clear();
++    else undo_unit_edits(unit_undo_);
+     if (group_end) undo_unit_edits(group_undo_);
+     for (const HdrExtern& h : tu_hdr_externs_)
+         if (!any_of(table_[h.sym], [&](const Entry& e) {
+@@ -1488,6 +1489,7 @@
+             }))
+             outer_var(h.sym, h.ns, h.ty, h.tls, h.is_const, SrcLoc{}, true);
+     tu_hdr_externs_.clear();
++    if (module_interface_) tu_tags_.clear();
+     for (auto& [key, t] : tu_tags_) {
+         if (auto it = tags_.find(key); it != tags_.end() && it->second == t) tags_.erase(it);
+         auto p = tu_tag_pos_.find(t);
+@@ -1509,6 +1511,7 @@
+     }
+     tu_enums_.clear();
+     tu_unit_defs_built_ = false;
++    module_interface_ = false;
+     ++tu_count_;
+     tu_start_ = pos_;
+     for (usize k = 1; k < nss_.size(); ++k)
+@@ -1638,7 +1641,7 @@
+     for (auto& [sym, f] : tu_main_funcs_) {
+         bool gone = (f->attrs & FnAttr::Internal) || (deleted_templates_ && deleted_specs_.contains(f));
+         if ((!gone && (tu_hdr_redeclared_.contains(f) || f->extern_c || f->c_linkage)) || f->cls || f->runtime
+-            || f->inst_of || f->tmpl_inst)
++            || f->inst_of || f->tmpl_inst || (module_interface_ && !gone))
+             continue;
+         auto& st = table_[sym];
+         for (usize i = st.size(); i-- > 0;) {
+--- a/src/front/parser_impl.h
++++ b/src/front/parser_impl.h
+@@ -5614,6 +5614,7 @@
+     bool paren_array_declarator(usize k) const;
+     void top_level();
+     bool import_std();
++    bool module_interface_ = false;
+     bool lib_fn_attributes();
+     [[gnu::always_inline]] bool lib_attr_ahead() const;
+     void file_scope_asm();
+--- a/src/front/parser_state.cpp
++++ b/src/front/parser_state.cpp
+@@ -1001,13 +1001,13 @@
+              && sym == sym_placeholder_))
+         fatal(loc, "redefinition of '{}'", interner().name(sym));
+     if (member_shadow) member_shadows_.push_back({sym, p});
+-    if (view_filter_ && kind == EntryKind::Type && depth() == 0 && class_body_depth_ == 0 && !in_runtime() && cxx()
++    if (view_filter_ && !module_interface_ && kind == EntryKind::Type && depth() == 0 && class_body_depth_ == 0 && !in_runtime() && cxx()
+         && static_cast<Type*>(p)->is_class())
+         tu_view_decls_[p].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line ? loc.line : peek().loc().line)});
+     if (tu_main_lines_ && depth() == 0 && class_body_depth_ == 0) {
+         SrcLoc at = loc.line ? loc : peek().loc();
+         if ((kind != EntryKind::Namespace || p) && in_tu_main(at)
+-            && ((kind != EntryKind::Func && kind != EntryKind::Var) || decl_internal_)) {
++            && ((!module_interface_ && kind != EntryKind::Func && kind != EntryKind::Var) || decl_internal_)) {
+             tu_local(sym, p, at);
+             if (Type* ty = cxx() ? nullptr : kind == EntryKind::Type ? static_cast<Type*>(p)
+                                    : kind == EntryKind::Var ? static_cast<Var*>(p)->ty

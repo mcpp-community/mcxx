@@ -1,0 +1,1 @@
+A member defined outside its class template looks names up where the definition is, for an importer too.

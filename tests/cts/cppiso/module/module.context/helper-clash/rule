@@ -1,0 +1,1 @@
+A helper used in a module's template is not replaced by an importer's function of the same name.

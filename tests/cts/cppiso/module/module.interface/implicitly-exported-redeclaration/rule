@@ -1,0 +1,1 @@
+A redeclaration of an exported name is exported without saying so.

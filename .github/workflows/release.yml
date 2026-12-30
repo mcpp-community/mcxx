@@ -1,0 +1,64 @@
+# Apache License 2.0, see LICENSE-APACHE
+# Copyright (c) 2026 mcpp-community
+
+# A release of the pushed commit for x86-64 Linux: LLVM builds a first compiler through mcpp, that compiler builds
+# mcxx as releases are built (with the runtime memo and a profile of its own compiles), and the result must build
+# itself to the same bytes. Run by hand. Off the default branch it builds and checks everything and publishes nothing.
+name: release
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency: {group: release, queue: max}
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The version
+        run: |
+          version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' ftlc/src/version.h)
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install xlings
+        uses: openxlings/setup-xlings@cc88ad23fc3c620964a7219575528a8c83434e1f # v1
+      - name: LLVM builds mcxx
+        run: |
+          xlings install mcpp -y
+          MCPP_TOOLCHAIN=llvm@23.1.6 mcpp build --release
+          install -D "$(find target -type f -path '*/bin/mcxx' -not -path 'target/.build/*')" build/seed/mcxx
+      - name: The release build, and again by itself to the same bytes
+        run: |
+          python3 tools/perf.py build build/release --seed build/seed/mcxx --pgo
+          mv build/release build/first
+          # In the same place: the profile depends on the paths the training compiles read.
+          python3 tools/perf.py build build/release --seed build/first/mcxx --pgo
+          cmp build/first/mcxx build/release/mcxx
+          test "$(build/release/mcxx --version | sed -n '1s/^mcxx \([^ ]*\) (.*)$/\1/p')" = "$VERSION"
+      # mcxx-x64-linux is what `mcxx upgrade` downloads. The archive is an mcpp toolchain directory.
+      - name: Package
+        run: |
+          package=mcxx-$VERSION-x86_64-linux
+          mkdir -p "dist/$package/bin"
+          cp build/release/mcxx "dist/$package/bin/mcxx"
+          python3 tools/toolchain.py "dist/$package/bin/mcxx" "dist/$package"
+          cp LICENSE-APACHE README.md "dist/$package/"
+          cp ftlc/LICENSE "dist/$package/LICENSE.ftlc"
+          cp ftlc/docs/apache-2.0.txt "dist/$package/"
+          cp build/release/mcxx dist/mcxx-x64-linux
+          tar -C dist -czf "dist/$package.tar.gz" "$package"
+          rm -rf "dist/$package"
+          cd dist && sha256sum * > ../checksums.txt && mv ../checksums.txt . && echo "$VERSION" > latest.txt
+          cat checksums.txt
+      - name: Publish
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$VERSION" dist/* LICENSE-APACHE ftlc/LICENSE --target "$GITHUB_SHA" --title "mcxx $VERSION" \
+            --notes "mcxx $VERSION for x86-64 Linux, based on FTLC 0.5.3. See the readme to use it with mcpp."

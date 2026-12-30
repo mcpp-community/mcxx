@@ -1,0 +1,2 @@
+A using-declaration of an imported entity is a declaration of the unit that writes it: the other units of its module
+see it, and importers when it is exported.

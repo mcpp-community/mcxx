@@ -1,0 +1,1 @@
+An import that is not exported again does not pass on its concepts.

@@ -1,0 +1,1 @@
+export using re-exports a variable of the global module.

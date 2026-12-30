@@ -1,0 +1,17 @@
+# Apache License 2.0, see LICENSE-APACHE
+# Copyright (c) 2026 mcpp-community
+
+# The part of the library that the unordered containers are indexed by, on its own, for tests/unit/chunk_index.cpp.
+# User programs get it from the compiler (ftlc/src/rt/prelude/order.txt); the compiler itself is not built with it.
+[package]
+name    = "mcxx-containers"
+version = "0.0.1.053"
+
+[language]
+standard = "c++23"
+
+[build]
+sources = ["chunk_index.cppm"]
+
+[targets.mcxx-containers]
+kind = "lib"

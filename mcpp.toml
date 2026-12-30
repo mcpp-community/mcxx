@@ -1,0 +1,34 @@
+# Apache License 2.0, see LICENSE-APACHE
+# Copyright (c) 2026 mcpp-community
+
+# mcxx built by mcpp for x86-64 Linux, as C++ modules, after two generators have run. See docs/build.md.
+[package]
+name    = "mcxx"
+version = "0.0.1.053"
+
+[language]
+standard = "c++23"
+
+[dependencies]
+mkembed = { path = "tools/mkembed", tools = ["mkembed"] }
+mkimage = { path = "tools/mkimage", tools = ["mkimage"] }
+
+[build]
+# build.mcpp adds the generated sources. Files for other targets are empty when built for this one. modules/opt/containers
+# is part of the library that user programs are compiled with, not of the compiler (see tools/sources.sh).
+sources      = ["src/**/*.cpp", "src/**/*.cppm", "ftlc/src/**/*.cpp", "ftlc/src/**/*.cppm", "modules/**/*.cpp", "modules/**/*.cppm", "!ftlc/src/tools/**",
+                "!modules/opt/containers/**"]
+include_dirs = ["ftlc/src"]
+cxxflags     = ["-w", "-DFTL_ARCH_X64", "-DFTL_OS_LINUX"]
+
+[targets.mcxx]
+kind = "bin"
+main = "src/main.cpp"
+
+# The tests, in mtest's layout: tests/<kind>/*.cpp are programs, what is below them is their data. See docs/build.md.
+[dev-dependencies]
+mcpplibs.mtest = "0.11.6"
+mcxx-containers = { path = "modules/opt/containers" }
+
+[test]
+discover = ["tests/*/*.cpp"]

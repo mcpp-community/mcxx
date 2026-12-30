@@ -1,0 +1,4 @@
+# mcpp
+/target/
+/.mcpp/
+__pycache__/

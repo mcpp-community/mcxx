@@ -1,0 +1,32 @@
+// Apache License 2.0, see LICENSE-APACHE
+// Copyright (c) 2026 mcpp-community
+
+// Generates the embedded runtime and the library image, and adds them to the sources.
+import std;
+import mcpp;
+
+int main() {
+    const std::string root = std::getenv("MCPP_MANIFEST_DIR");
+    const std::string gen = std::string(mcpp::out_dir()) + "/gen";
+
+    const std::string embed = std::string(mcpp::dep_bin("mkembed", "mkembed")) + " " + root + "/ftlc/src " + gen;
+    const std::string image = std::string(mcpp::dep_bin("mkimage", "mkimage")) + " " + gen + "/libimage.bin " + gen
+                            + "/libimage_embed.cpp";
+    // Neither generator reads what the other writes: run them at once.
+    int embedded = 1;
+    std::thread embedder([&] { embedded = std::system(embed.c_str()); });
+    const int imaged = std::system(image.c_str());
+    embedder.join();
+    if (embedded != 0 || imaged != 0) return 1;
+
+    mcpp::include_dir(gen.c_str());
+    mcpp::source((gen + "/runtime_embed.cpp").c_str());
+    mcpp::source((gen + "/libimage_embed.cpp").c_str());
+    // A glob is keyed by which files match it, not by what they hold, so each file the generators may read is also
+    // named by itself. The prelude takes parts from modules/opt.
+    for (const char* tree : {"ftlc/src", "modules"}) {
+        mcpp::rerun_if_changed_glob((std::string(tree) + "/**").c_str());
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(root + "/" + tree))
+            if (entry.is_regular_file()) mcpp::rerun_if_changed(entry.path().c_str());
+    }
+}

@@ -1,0 +1,16 @@
+# Apache License 2.0, see LICENSE-APACHE
+# Copyright (c) 2026 mcpp-community
+
+[package]
+name    = "mkembed"
+version = "0.0.1.053"
+
+[language]
+standard = "c++23"
+
+[build]
+sources = ["../../ftlc/src/tools/mkembed.cpp"]
+
+[targets.mkembed]
+kind = "bin"
+main = "../../ftlc/src/tools/mkembed.cpp"
